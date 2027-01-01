@@ -35,11 +35,14 @@ import java.util.concurrent.TimeUnit
 class ApiError(val code: Int, message: String) : IOException(message)
 
 /** 페어링한 PC */
-data class Pc(val id: String, val name: String, val address: String, val port: Int, val token: String = "", val alts: List<String> = emptyList()) {
-    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("address", address).put("port", port).put("token", token).put("alts", JSONArray(alts))
+data class Pc(val id: String, val name: String, val address: String, val port: Int, val token: String = "", val alts: List<String> = emptyList(),
+              /** PC 인증서의 지문: 있으면 늘 암호화로만 (Secure.kt) */
+              val fp: String = "") {
+    fun baseAt(a: String) = (if (fp.isEmpty()) "http" else "https") + "://$a:$port"
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("address", address).put("port", port).put("token", token).put("alts", JSONArray(alts)).put("fp", fp)
     companion object {
         fun from(o: JSONObject) = Pc(o.optString("id"), o.optString("name"), o.optString("address"), o.optInt("port", 48101), o.optString("token"),
-            o.optJSONArray("alts")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList())
+            o.optJSONArray("alts")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(), o.optString("fp"))
     }
 }
 
@@ -100,7 +103,7 @@ object Conn {
     }
 
     private val base: OkHttpClient by lazy {
-        OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
+        Secure.pinned(OkHttpClient.Builder()) { a, fp -> pc?.let { it.fp == fp && (a == it.address || a in it.alts) } == true }.connectTimeout(4, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
     }
     private val clients = java.util.concurrent.ConcurrentHashMap<String, OkHttpClient>()
     /** 지금 Wi-Fi 가 있으면 그 네트워크로, 없으면 기본 네트워크로 */
@@ -136,16 +139,53 @@ object Conn {
         found.values.toList()
     }
 
+    /** 인증서를 가리지 않고 연결해 지문만 본다 (비밀인 것은 보내지 않음) */
+    private fun post(c: Secure.Loose, url: String, o: JSONObject): Pair<JSONObject, String> {
+        return c.http.newCall(Request.Builder().url(url).post(o.toString().toRequestBody(JSON.toMediaType())).build()).execute().use { r ->
+            val j = runCatching { JSONObject(r.body?.string() ?: "") }.getOrDefault(JSONObject())
+            if (!r.isSuccessful) throw ApiError(r.code, j.optString("error", "HTTP ${r.code}"))
+            j to c.fp.ifEmpty { throw IOException("TLS") }
+        }
+    }
+    private fun tls(address: String, port: Int) = runCatching { JSONObject(exec(Request.Builder().url("http://$address:$port/api/hello").build())).optBoolean("tls") }.getOrDefault(false)
+
+    private var asked = false
+    /** 예전에 페어링한 PC 가 1.10 으로 올라감: 토큰을 보내지 않고 서로 확인한 다음 새 토큰을 받는다 */
+    private fun secure() {
+        val p = pc ?: return
+        if (asked || p.fp.isNotEmpty() || p.token.isEmpty()) return
+        try {
+            if (!tls(p.address, p.port)) return
+            asked = true
+            val root = "https://${p.address}:${p.port}"; val key = Secure.hex(Secure.sha(p.token.toByteArray())).uppercase().toByteArray(); val n = Secure.nonce()
+            val c = Secure.Loose(http().newBuilder()); c.http.newCall(Request.Builder().url("$root/api/hello").build()).execute().close(); val fp = c.fp.ifEmpty { return }
+            val (o, seen) = post(c, "$root/api/pair/upgrade", JSONObject().put("nonce", n).put("proof", Secure.mac(key, "app", n, fp)))
+            val t = o.optString("token")
+            if (seen == fp && t.isNotEmpty() && Secure.same(o.optString("proof"), Secure.mac(key, "pc", n, fp, t))) save(p.copy(token = t, fp = fp))
+        } catch (e: Exception) { android.util.Log.w("DeckNowWear", "암호화로 바꾸지 못함: $e") }
+    }
+
+    private fun pairSecure(p: Pc, pin: String): Pc {
+        val root = "https://${p.address}:${p.port}"; val me = Secure.Side(pin, p.id); val c = Secure.Loose(http().newBuilder())
+        val (s, fp) = post(c, "$root/api/pair/start", JSONObject().put("a", Secure.hex(me.mine)))
+        val key = (if (s.optString("id") == p.id) me.key(Secure.unhex(s.optString("b")), true, fp) else null) ?: throw IOException(t("이 PC 를 확인하지 못했습니다", "Could not verify this PC"))
+        val (o, fp2) = post(c, "$root/api/pair/finish", JSONObject().put("sid", s.optString("sid")).put("device", deviceName()).put("proof", Secure.mac(key, "app", deviceName())))
+        val token = o.optString("token")
+        if (fp2 != fp || token.isEmpty() || !Secure.same(o.optString("proof"), Secure.mac(key, "pc", token))) throw IOException(t("PC 가 맞는지 확인하지 못했습니다. PC 에서 '새 PIN' 을 누르고 다시 하세요", "Could not verify the PC. Press New PIN on the PC and try again"))
+        return Pc(p.id, o.optString("name", p.name), p.address, p.port, token, altsOf(o, p.address), fp).also { save(it) }
+    }
+    private fun altsOf(o: JSONObject, mine: String) = o.optJSONArray("addrs")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("ip")?.takeIf { ip -> ip.isNotBlank() && ip != mine } } } ?: emptyList()
+
     suspend fun hello(address: String, port: Int): Pc = withContext(Dispatchers.IO) {
         val o = JSONObject(exec(Request.Builder().url("http://$address:$port/api/hello").build()))
         Pc(o.optString("id"), o.optString("name"), address, o.optInt("port", port))
     }
 
     suspend fun pair(p: Pc, pin: String): Pc = withContext(Dispatchers.IO) {
+        if (tls(p.address, p.port)) return@withContext pairSecure(p, pin)
         val body = JSONObject().put("pin", pin).put("device", deviceName())
         val o = JSONObject(exec(Request.Builder().url("http://${p.address}:${p.port}/api/pair").post(body.toString().toRequestBody(JSON.toMediaType())).build()))
-        val alts = o.optJSONArray("addrs")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("ip")?.takeIf { ip -> ip.isNotBlank() && ip != p.address } } } ?: emptyList()
-        Pc(o.optString("id", p.id), o.optString("name", p.name), p.address, p.port, o.getString("token"), alts).also { save(it) }
+        Pc(o.optString("id", p.id), o.optString("name", p.name), p.address, p.port, o.getString("token"), altsOf(o, p.address)).also { save(it) }
     }
 
     fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL} (" + t("시계", "watch") + ")"
@@ -190,16 +230,19 @@ object Conn {
         (e is SocketTimeoutException && e.message?.startsWith("failed to connect", true) == true)
 
     private suspend fun direct(method: String, path: String, body: String?): String = withContext(Dispatchers.IO) {
+        secure()
         val p = pc ?: throw NotSent(t("페어링한 PC 가 없습니다", "No paired PC"))
-        fun build(addr: String) = Request.Builder().url("http://$addr:${p.port}$path").header("Authorization", "Bearer ${p.token}").apply {
+        fun build(addr: String) = Request.Builder().url(p.baseAt(addr) + path).header("Authorization", "Bearer ${p.token}").apply {
             if (method == "POST") post((body ?: "").toRequestBody(JSON.toMediaType()))
         }.build()
         try { exec(build(p.address)) }
         catch (e: ApiError) { throw e }
         catch (e: IOException) {
-            if (method != "GET" && !neverSent(e)) throw e
+            val other = e is javax.net.ssl.SSLHandshakeException || e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLProtocolException
+            if (other && p.alts.isEmpty()) throw IOException(t("페어링한 PC 가 맞는지 확인하지 못했습니다. 다시 페어링하세요", "Could not verify the paired PC. Pair again"))
+            if (method != "GET" && !other && !neverSent(e)) throw e
             // 주소가 바뀌었을 수 있음 (LAN ↔ VPN): 다른 주소 중 같은 PC 가 답하는 곳으로
-            val alt = p.alts.firstOrNull { a -> runCatching { hello(a, p.port).id == p.id }.getOrDefault(false) } ?: throw e
+            val alt = p.alts.firstOrNull { a -> runCatching { JSONObject(exec(Request.Builder().url(p.baseAt(a) + "/api/hello").build())).optString("id") == p.id }.getOrDefault(false) } ?: throw e
             save(p.copy(address = alt, alts = (p.alts - alt) + p.address))
             exec(build(alt))
         }

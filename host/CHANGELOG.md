@@ -1,5 +1,31 @@
 # TapDeck 변경 내역
 
+## 1.10.0 (2027-01-01) — 방금 누른 것 되돌리기 · 암호화 연결 · Take a press back, encrypted connection
+- **방금 누른 것 되돌리기**: 덱에서 볼륨 · 마이크 · 앱 소리 · 출력 장치 · 창 · 타이머를 잘못 눌렀으면 잠깐 나오는 [되돌리기] 를 누르세요. 누르기 바로 전으로 돌아갑니다. 다이얼과 슬라이더는 이어서 돌린 것을 한 번에 되돌리고, PC 끄기는 꺼지기 전 5초 안에 취소합니다. 글자 입력 · 단축키 · 명령처럼 되돌릴 수 없는 것에는 나오지 않습니다.
+- **누름 기록**: 어느 기기에서 무엇을 눌렀고 잘 됐는지 PC 와 폰에서 봅니다. 저장하지 않으며 입력한 글자와 명령 내용은 적지 않습니다. PC 에서 끌 수 있습니다.
+- **폰과 PC 사이를 암호화합니다.** 지금까지는 같은 Wi-Fi 에서 오가는 내용을 엿볼 수 있었습니다. PC 와 폰이 모두 1.10 이면 이미 페어링한 기기도 다시 페어링하지 않고 자동으로 바뀝니다. PIN 은 보내지 않고 서로 알고 있는지만 확인합니다. 예전 앱도 그대로 연결되며, '암호화한 연결만 받기' 를 켜면 막습니다. 샤오미 시계 앱의 직접 연결은 암호화되지 않습니다.
+- **타이머 · 스톱워치 · 세기 버튼**: 남은 시간이나 센 수가 버튼에 보입니다. 값은 PC 가 가지고 있어 폰 · 태블릿 · 서브 모니터가 같은 것을 보고, 타이머가 끝나면 정해 둔 동작을 이어서 합니다. 길게 누르면 처음으로 돌아갑니다.
+- **누를 때 값 넣기**: 글자 · 주소 · 웹 요청 · 명령에 {묻기:이름} 을 적어 두면 누를 때 물어봅니다. 날짜 · 시각 · 클립보드 · 센 수도 넣을 수 있습니다.
+- **버튼 찾기**: 이름이나 하는 일로 모든 페이지와 프리셋에서 찾아 그 자리로 갑니다. PC 덱 편집 창은 Ctrl+F.
+- **덱 파일을 가져오기 전에** 프로그램 실행 · 글자 입력 · 웹 요청처럼 그 덱이 PC 에서 하는 일을 보여 주고, 위험할 수 있는 동작만 빼고 가져올 수 있습니다. 내보낼 때는 토큰과 암호로 보이는 값을 뺄지 묻습니다.
+- **업데이트 파일을 확인합니다**: 받은 파일이 릴리스에 적힌 확인 값과 다르면 설치하지 않습니다 (PC · Android).
+- TapDeck 이 켜져 있을 때 다시 켜면 묻지 않고 그 창을 앞으로 가져옵니다.
+- 쓰는 곳이 없던 키보드 녹화 기능을 뺐습니다. 잠금 화면에서 도는 동안에는 사용자 폴더에 아무것도 쓰지 않고 새 기기도 페어링하지 않습니다.
+- 새 기능은 PC 와 폰이 모두 1.10 일 때 됩니다. 한쪽만 1.10 이어도 예전 기능과 덱은 그대로입니다. PC 를 1.9 로 되돌리면 폰에서 다시 페어링해야 합니다.
+
+---
+- **Take a press back**: pressed the wrong volume, microphone, app sound, output device, window or timer button? Tap [Undo] while it shows, and everything is as it was just before. Turns of a dial or slider go back in one step, and a PC shutdown can be cancelled within its 5 seconds. Typed text, hotkeys and commands can't be undone, so nothing is offered for them.
+- **Press log**: see on the PC and the phone what was pressed on which device and whether it worked. It is never saved, leaves out typed text and commands, and can be turned off on the PC.
+- **The connection between phone and PC is now encrypted.** Until now, others on the same Wi-Fi could listen in. With 1.10 on both sides, devices you already paired switch over by themselves. The PIN is never sent; both sides only prove that they know it. Older apps still connect, unless you turn on "Accept encrypted connections only". The Xiaomi watch app's direct connection is not encrypted.
+- **Timer, stopwatch and count buttons** show the time left or the number on the button. The PC keeps the value, so phones, tablets and the sub monitor all show the same, and a timer can run an action when it ends. Hold the button to reset it.
+- **Fill in values when pressed**: write {ask:name} in a text, address, web request or command, and you are asked when you press. Date, time, clipboard and counts work too.
+- **Find a button** by name or by what it does, on all pages and presets. In the PC deck editor press Ctrl+F.
+- **Before you import a deck file** you see what it does on your PC, such as starting programs, typing text or calling web addresses, and you can import it without the risky actions. Export asks whether to leave out values that look like tokens or passwords.
+- **Updates are verified**: a download that does not match the checksum in the release is not installed (PC and Android).
+- Starting TapDeck while it is running now brings its window forward without asking.
+- Removed a keyboard recorder that nothing used. While running at the lock screen, TapDeck no longer writes to your user folder or pairs new devices.
+- The new features need 1.10 on both the PC and the phone. With 1.10 on only one side, everything from before and your decks still work. If you take the PC back to 1.9, pair the phone again.
+
 ## 1.9.4 (2026-12-26) — Android 개발자 확인 안내 · Android developer verification notice
 - **Android 1.9.4**: 앱을 켜면 Google 의 'Android 개발자 확인' 제도를 알려 주는 안내가 나옵니다. 이번만 닫기 · 다음 업데이트까지 닫기 · 평생 보지 않기 중에서 고르고, 설정에서 다시 볼 수 있습니다
 - PC 는 버전 번호만 바뀌었습니다

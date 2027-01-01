@@ -17,6 +17,9 @@ public static class Audio
 
     static MMDevice DefaultOut() => En.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
 
+    /// <summary>지금 기본 장치 (되돌리기용)</summary>
+    public static (string id, string name) DefaultDevice(bool capture) { lock (_lock) { using var d = capture ? En.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications) : DefaultOut(); return (d.ID, d.FriendlyName); } }
+
     sealed record Sess(AudioSessionControl s, string key, string name, int pid, bool system);
 
     /// <summary>지금 소리 세션들을 앱(실행 파일) 단위로 묶는다</summary>

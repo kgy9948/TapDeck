@@ -15,7 +15,7 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Made with Claude](https://img.shields.io/badge/made%20with-Claude%20Code-D97757)
-![Version](https://img.shields.io/badge/version-1.9.3-orange)
+![Version](https://img.shields.io/badge/version-1.10.0-orange)
 
 <img src="docs/images/tab_deck.png" width="85%" alt="TapDeck 덱">
 
@@ -40,6 +40,8 @@ PC에는 트레이에 상주하는 **TapDeck.exe**를, 태블릿 · 폰에는 **
 |---|---|
 | 🎛️ **스트림 덱** | 버튼 · 토글 · 폴더 · 슬라이더 · 다이얼 · 길게 누르기. 단축키, 앱 실행 (버튼 하나로 여러 프로그램 한꺼번에), 미디어, OBS 장면 · 녹화 · 방송, 사운드 재생 |
 | 💡 **실제 상태 · 화면 조각** | 마이크 · 녹화 · 조명 · 빌드의 지금 상태로 버튼 모양이 바뀌고, PC 창의 한 부분을 버튼에 그대로 띄워 누르면 그 자리를 클릭 |
+| ↶ **방금 누른 것 되돌리기** | 볼륨 · 마이크 · 출력 장치 · 창 · 타이머를 잘못 눌렀으면 누르기 바로 전으로. 어느 기기에서 무엇을 눌렀는지 기록도 봄 (저장하지 않음) |
+| ⏱️ **타이머 · 세기 · 묻는 버튼** | 남은 시간과 센 수가 버튼에 보이고, `{묻기:이름}` 을 적어 둔 버튼은 누를 때 값을 물어봄 |
 | 🔀 **흐름 · 상황 덱** | '될 때까지 기다리기 · 조건 · 반복' 이 있는 여러 단계를 한 단계씩 시험. 앞 창 · 시간 · 기기에 맞는 페이지로 바뀌고 까닭을 보여 줌 |
 | ↩️ **되돌리기 · 비교 · 서랍** | 덱 편집을 한 번에 되돌리고 예전 덱이나 다른 프리셋과 비교. 모니터 · 리모컨 화면에서도 가장자리에서 덱을 꺼냄 |
 | 📊 **PC 상태** | CPU · GPU · RAM · 온도 · 네트워크 대시보드. 테마마다 그 OS의 작업 관리자처럼 그려짐 |
@@ -53,7 +55,7 @@ PC에는 트레이에 상주하는 **TapDeck.exe**를, 태블릿 · 폰에는 **
 | 🧩 **Now 앱 연동** | PC 에 설치된 모든 Now 앱을 자동으로 찾아 열고, 알람 · 메모리 정리 · 복사한 링크 받기 · 영상 자르기 · 파일 보내기 같은 동작을 'Now 앱' 탭과 덱 버튼으로 실행. 창 앞으로 · 최소화 · 닫기는 모든 앱에서 |
 | 🪟 **서브 모니터 모드** | 보조 모니터에 덱 · PC 상태 · 미디어 · 시계(5가지) · 알림 · Rewynd. 누르면 포커스를 뺏지 않아 단축키가 게임으로 그대로 감. 번인 방지 · 화면 보호기 · 세로 모니터 · 게임 중 절약 |
 | 🎨 **테마 12종** | 심플 · Windows 11 · 10 · 7 · XP · macOS · Ubuntu 풍, 밝게/어둡게. 글꼴 · 글자 크기(80–150%) |
-| 🌐 **연결** | 같은 Wi-Fi에서 자동 검색 + PIN 페어링 (폰이 연결하려고 하면 PC 에 PIN 과 함께 알림), Tailscale · ZeroTier 같은 VPN 주소로 자동 전환, Wake-on-LAN으로 PC 깨우기 |
+| 🌐 **연결** | 같은 Wi-Fi에서 자동 검색 + PIN 페어링, 폰 · Wear OS 시계와는 암호화 연결 (1.10) (폰이 연결하려고 하면 PC 에 PIN 과 함께 알림), Tailscale · ZeroTier 같은 VPN 주소로 자동 전환, Wake-on-LAN으로 PC 깨우기 |
 | ⚙️ **성능 프리셋 7단계** | 고효율 ~ 최고 · 사용자 지정: 화면 상한 · 갱신 간격 · 우선순위 · 전원 관리를 한 번에 |
 | 🔒 **부팅 직후 잠금 화면** | 작업 스케줄러(SYSTEM · 컴퓨터를 시작할 때)에 등록하면 로그인 전 잠금 화면부터 폰/태블릿으로 조작 |
 | 🐞 **버그 리포트 · 문의 · 후원** | 홈에서 개인정보를 가린 로그 ZIP 과 요약 메일을 만들고, 이메일 · X · 후원으로 바로 갑니다. 마이크 화면은 목소리 울림 원인(Windows '이 장치로 듣기')을 찾아 알려 줌 |
@@ -71,6 +73,8 @@ PC에는 트레이에 상주하는 **TapDeck.exe**를, 태블릿 · 폰에는 **
 | <img src="docs/images/tab_mixer.png" width="440"> | <img src="docs/images/tab_remote.png" width="440"> |
 | **미니 모니터** | **실제 상태 · 화면 조각** (1.9) |
 | <img src="docs/images/tab_monitor.png" width="440"> | <img src="docs/images/tab_live.png" width="440"> |
+| **되돌리기 · 타이머 · 세기** (1.10) | |
+| <img src="docs/images/tab_undo.png" width="440"> | |
 
 **서브 모니터 모드**
 
@@ -132,7 +136,7 @@ Wear OS 시계용 TapDeck (`android/wear`). 원형 · 사각 화면 모두 맞�
 |---|---|
 | `TapDeck-<버전>-Setup.exe` | 설치 프로그램: TapDeck + 폰/태블릿 APK, 시작 메뉴 · 앱 목록 등록 |
 | `TapDeck-<버전>-Portable.zip` | 설치 없이 바로 실행 (`TapDeck.exe`) |
-| `TapDeck-<버전>.apk` | 안드로이드 폰 · 태블릿 앱 (폰은 세로 · 가로 모두) |
+| `TapDeck-<버전>.apk` | 안드로이드 폰 · 태블릿 앱 (가로 화면) |
 | `TapDeck-Wear-<버전>.zip` | Wear OS 시계 앱 (zip 안의 apk 를 시계에 설치) |
 | `TapDeck-Band-<버전>.rpk` · `TapDeck-Watch-<버전>.rpk` | 샤오미 스마트 밴드 · 샤오미 워치(Vela) 앱 |
 
@@ -205,9 +209,11 @@ Now 앱의 실행 파일 옆에 `decknow.json` 을 두면 TapDeck 을 고치지 
 
 ## 🌍 English
 
-TapDeck turns an Android tablet or phone into a control deck for your Windows PC: a stream deck (buttons, toggles, folders, sliders, dials), a PC stats dashboard, a per-app volume mixer, a remote touchpad, keyboard and gamepad, a hardware-encoded mini monitor and virtual display, file and clipboard transfer, and [Rewynd](https://github.com/kgy9948/Rewynd) replay clips. **TapDeck mic** installs a virtual cable with one button ([VB-CABLE](https://vb-audio.com/Cable/), VB-Audio donationware, downloaded from the official site and installed with VB-Audio's own setup window; not bundled) and names it 'TapDeck': several mics plus the soundboard go into one mic for Discord, games or OBS, with extra monitor outputs, a tablet-as-PC-speaker mode and a voice changer (off by default). A **Wear OS watch app** puts the deck, now playing with crown volume, the soundboard and quick actions on your wrist, talking to the PC over Wi-Fi or through the TapDeck phone app over Bluetooth; Xiaomi Smart Band 8 Pro–10 (through Mi Fitness or Notify for Xiaomi and the phone app) and Xiaomi Vela watches get their own app too. The watch and band files are on Releases, and the phone app's Settings › Watch · band explains installing and pairing. Phones work upright or sideways. No tablet? **Sub-monitor mode** turns a secondary monitor into the same deck, with clocks, notifications, burn-in protection and screensavers.
+TapDeck turns an Android tablet or phone into a control deck for your Windows PC: a stream deck (buttons, toggles, folders, sliders, dials), a PC stats dashboard, a per-app volume mixer, a remote touchpad, keyboard and gamepad, a hardware-encoded mini monitor and virtual display, file and clipboard transfer, and [Rewynd](https://github.com/kgy9948/Rewynd) replay clips. **TapDeck mic** installs a virtual cable with one button ([VB-CABLE](https://vb-audio.com/Cable/), VB-Audio donationware, downloaded from the official site and installed with VB-Audio's own setup window; not bundled) and names it 'TapDeck': several mics plus the soundboard go into one mic for Discord, games or OBS, with extra monitor outputs, a tablet-as-PC-speaker mode and a voice changer (off by default). A **Wear OS watch app** puts the deck, now playing with crown volume, the soundboard and quick actions on your wrist, talking to the PC over Wi-Fi or through the TapDeck phone app over Bluetooth; Xiaomi Smart Band 8 Pro–10 (through Mi Fitness or Notify for Xiaomi and the phone app) and Xiaomi Vela watches get their own app too. The watch and band files are on Releases, and the phone app's Settings › Watch · band explains installing and pairing. Phones and tablets are used sideways. No tablet? **Sub-monitor mode** turns a secondary monitor into the same deck, with clocks, notifications, burn-in protection and screensavers.
 
-**New in 1.9**: buttons follow the real state (microphone, recording, a light, a build), a **window piece** puts a live part of a PC window on a button and a tap clicks that spot, **flows** wait, check and repeat and can be tested step by step, the **situation deck** picks the page by window, time and device and says why, every deck edit can be undone and compared, and the **deck drawer** slides out over the monitor and remote screens. The new features need 1.9 on both the PC and the phone; everything else works with one of them on 1.8.
+**New in 1.10**: tap **Undo** right after a wrong press and the volume, microphone, output device, window or timer is as it was before; a press log shows what was pressed on which device. **Timer, stopwatch and count buttons** show their value, and a button with `{ask:name}` asks for a value when pressed. Find a button across all pages and presets, and see what a deck file does before you import it. The connection between PC and phone is now encrypted, and older apps still connect.
+
+**Since 1.9**: buttons follow the real state (microphone, recording, a light, a build), a **window piece** puts a live part of a PC window on a button and a tap clicks that spot, **flows** wait, check and repeat and can be tested step by step, the **situation deck** picks the page by window, time and device and says why, every deck edit can be undone and compared, and the **deck drawer** slides out over the monitor and remote screens. The new features need 1.9 on both the PC and the phone; everything else works with one of them on 1.8.
 
 Pair once with a PIN on the same Wi-Fi (the PC pops up a notification with the PIN when a phone tries to connect). TapDeck also shares VPN addresses (Tailscale, ZeroTier), switches between LAN and VPN automatically, and can wake the PC with Wake-on-LAN. 12 themes (Windows 11/10/7/XP, macOS and Ubuntu styles, light and dark), Korean and English UI.
 

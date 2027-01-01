@@ -175,8 +175,10 @@ fun ActionEditor(st: ActionState, pages: List<JSONObject>, types: Map<String, St
         "command" -> { Field("cmd", "명령 (cmd /c)")
             Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(st.fields["wait"] == "true", { st.fields["wait"] = it.toString() }); Text("끝날 때까지 기다리기 (실패하면 알려 줌 · 다시 누르면 멈춤)", fontSize = 13.sp) }
             Text("TapDeck 창에서 '명령 실행 허용'을 켜야 동작합니다.", color = Warn, fontSize = 11.sp) }
+        "timer", "count" -> key(st.type) { MarkFields(st, pages, onTest) }
         "page" -> Choice(linkedMapOf("" to "← 뒤로") + pages.associate { it.optString("id") to it.optString("name") }, st.fields["page"] ?: "") { st.fields["page"] = it }
     }
+    if (st.type in VarTypes && st.type !in PcOnlyTypes) VarsSwitch(st)
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (st.type != "page") TextButton(onClick = { val (a, e) = st.build(); err = e; a?.let(onTest) }) { Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Text(" 시험 실행") }
         err?.let { Text(it, color = Bad, fontSize = 12.sp) }

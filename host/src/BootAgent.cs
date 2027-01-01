@@ -25,6 +25,8 @@ public static class BootAgent
 
     static string BootDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DeckNow", "boot");
     public static string BootExe => Path.Combine(BootDir, "DeckNow.exe");
+    /// <summary>SYSTEM 으로 도는 동안의 기록은 사용자 폴더가 아니라 관리자 전용 폴더에</summary>
+    public static string LogDir => IsAgent ? BootDir : null;
     static string PidFile(string dir) => Path.Combine(dir, "boot-agent.pid");
     static string StopFile(string dir) => Path.Combine(dir, "boot-stop");
 
@@ -88,13 +90,15 @@ public static class BootAgent
     static void StopAgent(string dir, ref Child agent)
     {
         if (agent == null) return;
-        try { File.WriteAllText(StopFile(dir), "stop"); } catch { }
+        try { Plain(StopFile(dir)); File.WriteAllText(StopFile(dir), "stop"); } catch { }
         for (int i = 0; i < 40 && !agent.HasExited; i++) Thread.Sleep(100);
         agent.Dispose(); agent = null;   // 안 끝났으면 Dispose 가 강제 종료
         try { File.Delete(StopFile(dir)); } catch { }
     }
 
-    static void Write(string dir, string s) { try { File.AppendAllText(Path.Combine(dir, "boot.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + Environment.NewLine); } catch { } }
+    /// <summary>쓸 파일이나 그 폴더가 다른 곳을 가리키는 링크면 쓰지 않는다</summary>
+    static void Plain(string f) { foreach (var p in new[] { f, Path.GetDirectoryName(f) }) if ((File.Exists(p) || Directory.Exists(p)) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new IOException("링크"); }
+    static void Write(string dir, string s) { try { File.AppendAllText(Path.Combine(Path.GetDirectoryName(Environment.ProcessPath)!, "boot.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + Environment.NewLine); } catch { } }
 
     // ───────────────────────── 에이전트 쪽 ─────────────────────────
 
@@ -103,7 +107,7 @@ public static class BootAgent
     {
         if (!IsAgent) return;
         string dir = HostConfig.Dir;
-        try { File.WriteAllText(PidFile(dir), Environment.ProcessId.ToString()); } catch { }
+        try { Plain(PidFile(dir)); File.WriteAllText(PidFile(dir), Environment.ProcessId.ToString()); } catch { }
         Log.Write("잠금 화면 에이전트로 실행 (SYSTEM=" + WindowsIdentity.GetCurrent().IsSystem + ")");
         new Thread(() =>
         {

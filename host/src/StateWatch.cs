@@ -37,6 +37,7 @@ public static class StateWatch
         string kind = Kind(from);
         if (kind.Length == 0) return None;
         if (kind == "run") return FlowRuns.LastOf(key);
+        if (kind is "timer" or "count") { var q = from.DeepClone(); q["type"] = kind; return Marks.State(q, key); }
         if (kind == "time") return Time(from, DateTime.Now);
         string id = from.ToJsonString();
         bool has = _cache.TryGetValue(id, out var c);

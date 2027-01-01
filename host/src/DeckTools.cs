@@ -193,7 +193,9 @@ static class DeckTools
                 else { _json.Text = Steps.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }); _json.Visible = true; }
                 raw.Text = _json.Visible ? "목록" : "JSON"; foreach (Control c in new Control[] { add, edit, up, down, del }) c.Enabled = !_json.Visible;
             };
-            step.Click += (s, e) => { if (!Read(out var err)) { _msg.Text = err; return; } if (Steps.Count == 0) return; _test?.Stop(); _test = FlowRuns.Test(Steps, (a, ct) => Program.Deck.Run(a, 0, ct)); _shown = -1; };
+            step.Click += (s, e) => { if (!Read(out var err)) { _msg.Text = err; return; } if (Steps.Count == 0) return; _test?.Stop(); JsonArray go; var whole = new JsonObject { ["type"] = "macro", ["steps"] = Steps.DeepClone() };
+                try { go = PcLink.Fill.Apply(whole, null, true)["steps"].AsArray(); } catch (NeedValues q) { var v = DeckForms.Ask(this, q.Asks); if (v == null) return; try { go = PcLink.Fill.Apply(whole, v, true)["steps"].AsArray(); } catch (ArgumentException ex) { _msg.Text = ex.Message; return; } } catch (ArgumentException ex) { _msg.Text = ex.Message; return; }
+                _test = FlowRuns.Test(go, (a, ct) => Program.Deck.Run(a, 0, ct)); _shown = -1; };
             next.Click += (s, e) => _test?.Next(); go.Click += (s, e) => _test?.Go(); stop.Click += (s, e) => _test?.Stop();
             _t.Tick += (s, e) =>
             {

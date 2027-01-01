@@ -102,10 +102,10 @@ public static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         // 하나만 실행: 이미 실행 중이면 '열기 · 강제 종료 후 새로 시작 · 닫기' (로그온 자동 시작이 겹치면 조용히 끝)
         I18n.Init(InstanceGuard.LanguageFrom(Path.Combine(HostConfig.Dir, "config.json")));
-        if (Dev) InstanceGuard.ParseDev(args);
+        if (Dev) InstanceGuard.ParseDev(args); InstanceGuard.ShownName = ShowEventName + ".Done";
         if (!InstanceGuard.Acquire("Local\\PcLinkHost" + Profile, new[] { "TapDeck", "DeckNow", "PcLinkHost" }, Profile,
                 new[] { "--vdd-install", "--vdd-uninstall", "--wol-setup", "--startup-task", "--send" },
-                "TapDeck", I18n.T("TapDeck 이 이미 실행 중입니다"), ShowExisting, args.Contains("--tray"), out var mutex))
+                "TapDeck", I18n.T("TapDeck 이 이미 실행 중입니다"), () => ShowExisting(true), args.Contains("--tray"), out var mutex))
             return 0;
         using var _single = mutex;
         BootAgent.AgentStarted();
@@ -159,7 +159,7 @@ public static class Program
         if (Dev && args.Contains("--dev-get-ffmpeg")) Task.Run(async () => { try { Log.Write("dev: FFmpeg → " + await FfmpegSetup.Get(null) + " · 인코더 " + Screen.Encoder); } catch (Exception ex) { Log.Write("dev: FFmpeg 실패: " + ex.Message); } });
         Log.Write($"TapDeck 호스트 {Version} 시작 · 포트 {Cfg.Port} · {string.Join(", ", Net.LanIPs())}");
 
-        Nudger.Start();
+        Nudger.Start(); Marks.Start();
         if (!BootAgent.IsAgent) Labs.Start();   // 실험실 (켠 것만 동작)
         if (!BootAgent.IsAgent)
         {
@@ -215,11 +215,12 @@ public static class Program
     /// <summary>UPnP 로 포트를 열어 둔 동안 인터넷(공인 주소)에서 오는 페어링은 거절 — PIN 을 인터넷에서 계속 맞혀 보지 못하게. 페어링은 같은 네트워크에서</summary>
     static bool PairBlocked(HttpContext c)
     {
+        if (BootAgent.IsAgent) return true;   // 로그인 전에는 새 기기를 받지 않는다 (PIN 도 보이지 않음)
         if (!Upnp.Enabled || !UpnpMapper.IsPublicClient(c.Connection.RemoteIpAddress)) return false;
         Log.Write($"인터넷에서 온 페어링 요청 거절 ({c.Connection.RemoteIpAddress}) · UPnP 켜짐");
         return true;
     }
-    const string PairBlockedText = "인터넷에서는 페어링할 수 없습니다. 폰/태블릿을 PC 와 같은 Wi-Fi 에 연결해 먼저 페어링하세요 (그 뒤에는 밖에서도 연결됩니다)";
+    static string PairBlockedText => BootAgent.IsAgent ? "로그인하기 전에는 새 기기를 페어링할 수 없습니다" : "인터넷에서는 페어링할 수 없습니다. 폰/태블릿을 PC 와 같은 Wi-Fi 에 연결해 먼저 페어링하세요 (그 뒤에는 밖에서도 연결됩니다)";
 
     static string TokenOf(HttpContext c)
     {
@@ -230,9 +231,10 @@ public static class Program
 
     static void StartWeb()
     {
+        if (!Secure.On) Secure.Init();
         var b = WebApplication.CreateSlimBuilder();
         b.Logging.ClearProviders();
-        b.WebHost.UseKestrel(o => { o.Listen(DevLocal ? IPAddress.Loopback : IPAddress.Any, Cfg.Port); o.Limits.MaxRequestBodySize = 16 << 20; });
+        b.WebHost.UseKestrel(o => { o.Listen(DevLocal ? IPAddress.Loopback : IPAddress.Any, Cfg.Port, l => l.Use(next => c => Secure.Serve(c, next))); o.Limits.MaxRequestBodySize = 16 << 20; });
         b.Services.ConfigureHttpJsonOptions(o => { o.SerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping; o.SerializerOptions.TypeInfoResolverChain.Insert(0, new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver()); });
         var app = b.Build();
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15) });
@@ -242,12 +244,16 @@ public static class Program
         {
             var path = ctx.Request.Path.Value ?? "";
             // 실험실 ClaNotiNow: 이 PC 안(127.0.0.1)의 Claude Code 후크 · statusline 은 토큰 없이 받는다
-            bool open = path is "/api/hello" or "/api/pair" or "/api/pair/hello" or "/", hook = !open && ClaNotiNowLab.IsLocalHook(ctx);
+            bool tls = Secure.IsTls(ctx), open = path is "/api/hello" or "/api/pair" or "/api/pair/hello" or "/api/pair/start" or "/api/pair/finish" or "/api/pair/upgrade" or "/", hook = !open && ClaNotiNowLab.IsLocalHook(ctx);
             // 페어링 없이 받는 주소는 웹 페이지가 부를 수 없게 (PC 에서 연 아무 사이트나 127.0.0.1 로 보낼 수 있음)
-            if ((path is "/api/pair" or "/api/pair/hello" || hook) && LiveCalls.FromWebPage(ctx) || hook && !LiveCalls.LoopbackHost(ctx)) { ctx.Response.StatusCode = 403; return; }
+            if ((path.StartsWith("/api/pair") || hook) && LiveCalls.FromWebPage(ctx) || hook && !LiveCalls.LoopbackHost(ctx)) { ctx.Response.StatusCode = 403; return; }
+            if (!tls && !hook && (Cfg.SecureOnly || path is "/api/pair/start" or "/api/pair/finish" or "/api/pair/upgrade") && path is not ("/" or "/api/hello" or "/api/pair/hello"))
+            {
+                ctx.Response.StatusCode = 403; await ctx.Response.WriteAsJsonAsync(new { error = "이 PC 는 암호화한 연결만 받습니다. 폰/태블릿 · 시계의 TapDeck 을 1.10 이상으로 업데이트하세요" }); return;
+            }
             if (!open && !hook)
             {
-                var dev = Auth.Check(TokenOf(ctx));
+                var dev = Auth.Check(TokenOf(ctx), tls);
                 if (dev == null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsJsonAsync(new { error = "페어링이 필요합니다" }); return; }
                 ctx.Items["device"] = dev;
                 LastActivity = DateTime.UtcNow;
@@ -262,6 +268,8 @@ public static class Program
             }
             if (ctx.Items["device"] is PairedDevice live) LiveCalls.Add(ctx, live.Id);
             try { await next(); }
+            // 누를 때 물어볼 값이 있는 버튼: 새 폰 앱은 asks 를 보고 묻는 창을 띄운다 (예전 앱은 안내 글만 보임)
+            catch (NeedValues ex) when (!ctx.Response.HasStarted) { ctx.Response.StatusCode = 428; await ctx.Response.WriteAsJsonAsync(new { error = ex.Message, asks = ex.Asks.Select(q => new { name = q.Name, def = q.Default, choices = q.Choices }) }); }
             catch (Exception ex) when (!ctx.Response.HasStarted && !ctx.RequestAborted.IsCancellationRequested)
             {
                 ctx.Response.StatusCode = ex is BadHttpRequestException bh ? bh.StatusCode : ex is UnauthorizedAccessException ? 403 : ex is ArgumentException or JsonException or FormatException or InvalidOperationException ? 400 : 500;
@@ -273,8 +281,8 @@ public static class Program
         app.MapGet("/", () => Results.Text($"TapDeck Host {Version} - 폰/태블릿의 TapDeck 앱으로 연결하세요.", "text/plain; charset=utf-8"));
         // 페어링 전에도 답하므로 어댑터 이름은 빼고, 인터넷에서 물으면 PC 이름 · 안쪽 주소도 알려 주지 않는다 (페어링한 앱은 id 로 알아봄)
         app.MapGet("/api/hello", (HttpContext c) => UpnpMapper.IsPublicClient(c.Connection.RemoteIpAddress)
-            ? Results.Json(new { app = "PcLinkHost", version = Version, id = Cfg.HostId, name = "PC", port = Cfg.Port, addrs = Array.Empty<object>() })
-            : Results.Json(new { app = "PcLinkHost", version = Version, id = Cfg.HostId, name = Cfg.HostName, port = Cfg.Port, addrs = NetAddrs.ForApp().Select(a => new { a.ip, a.kind }) }));
+            ? Results.Json(new { app = "PcLinkHost", version = Version, id = Cfg.HostId, name = "PC", port = Cfg.Port, tls = Secure.On, addrs = Array.Empty<object>() })
+            : Results.Json(new { app = "PcLinkHost", version = Version, id = Cfg.HostId, name = Cfg.HostName, port = Cfg.Port, tls = Secure.On, addrs = NetAddrs.ForApp().Select(a => new { a.ip, a.kind }) }));
         ClaNotiNowLab.Map(app);   // 실험실: Claude Code 작업 완료 · 질문 · 사용량 알림 (ClaNotiNowLab.cs)
 
         // 앱에서 이 PC 를 골라 PIN 입력 창을 열었음 → PC 에 알림 (PIN 과 함께). 응답에는 아무 정보도 담지 않는다
@@ -294,6 +302,28 @@ public static class Program
             var (ok, token, error) = Auth.Pair((string)body?["pin"], (string)body?["device"]);
             if (!ok) return Results.Json(new { error }, statusCode: 403);
             return Results.Json(new { token, id = Cfg.HostId, name = Cfg.HostName, version = Version, addrs = NetAddrs.ForApp() });
+        });
+
+        // 1.10: PIN 을 보내지 않는 페어링 (암호화한 연결에서만 · Secure.cs)
+        app.MapPost("/api/pair/start", async (HttpContext c) =>
+        {
+            if (PairBlocked(c)) return Results.Json(new { error = PairBlockedText }, statusCode: 403);
+            var (sid, b1, error) = await Secure.Start((string)(await JsonNode.ParseAsync(c.Request.Body))?["a"], c.Connection.RemoteIpAddress?.ToString() ?? "");
+            return error != null ? Results.Json(new { error }, statusCode: 403) : Results.Json(new { sid, b = b1, id = Cfg.HostId });
+        });
+        app.MapPost("/api/pair/finish", async (HttpContext c) =>
+        {
+            if (PairBlocked(c)) return Results.Json(new { error = PairBlockedText }, statusCode: 403);
+            var n = await JsonNode.ParseAsync(c.Request.Body);
+            var (ok, token, proof, error) = Secure.Finish((string)n?["sid"], (string)n?["proof"], (string)n?["device"]);
+            return !ok ? Results.Json(new { error }, statusCode: 403) : Results.Json(new { token, proof, id = Cfg.HostId, name = Cfg.HostName, version = Version, addrs = NetAddrs.ForApp() });
+        });
+        // 예전에 페어링한 기기를 암호화로
+        app.MapPost("/api/pair/upgrade", async (HttpContext c) =>
+        {
+            var n = await JsonNode.ParseAsync(c.Request.Body);
+            var (token, proof) = Auth.Upgrade((string)n?["nonce"], (string)n?["proof"]);
+            return token == null ? Results.Json(new { error = "페어링이 필요합니다" }, statusCode: 403) : Results.Json(new { token, proof });
         });
 
         app.MapGet("/api/info", () =>
@@ -338,8 +368,9 @@ public static class Program
         });
         app.MapPost("/api/deck/run/{id}", async (HttpContext c, string id, string part, int? value, double? fx, double? fy) =>
         {
-            var (message, state, revFrom, rev) = await DeckOf(c).RunButton(id, part, value, fx, fy);
-            return Results.Json(new { ok = true, message, state, revFrom, rev });
+            PressLog.Who(DeckApi.By(c));
+            var (message, state, revFrom, rev, press) = await DeckOf(c).RunButton(id, part, value, fx, fy, await DeckApi.Values(c), c.Request.Query["ask"] == "1");
+            return Results.Json(new { ok = true, message, state, revFrom, rev, press = press?.N, undo = PressLog.Offer(press) });
         });
         app.MapGet("/api/deck/rev", (HttpContext c) => Results.Json(new { rev = DeckOf(c).Rev }));
         app.MapGet("/api/deck/value/{id}", async (HttpContext c, string id) => Results.Json(new { value = await DeckOf(c).Value(id) }));
@@ -366,7 +397,10 @@ public static class Program
             var a = await JsonNode.ParseAsync(c.Request.Body);
             // key: 이 기기에만 저장한 덱의 버튼 (흐름을 다시 눌러 멈추고, 마지막 결과를 버튼에 보이게)
             string dev = c.Request.Query["device"], key = c.Request.Query["key"];
-            return Results.Json(new { ok = true, message = await Deck.Press(string.IsNullOrEmpty(key) ? null : DeckApi.LocalKey(dev, key), a) });
+            var vals = (a as JsonObject)?["asks"] as JsonObject; (a as JsonObject)?.Remove("asks");
+            PressLog.Who(DeckApi.By(c), c.Request.Query["label"]);
+            var (message, press) = await Deck.PressKept(string.IsNullOrEmpty(key) ? null : DeckApi.LocalKey(dev, key), a, vals, c.Request.Query["ask"] == "1");
+            return Results.Json(new { ok = true, message, press = press?.N, undo = PressLog.Offer(press) });
         });
         DeckApi.Map(app, DeckOf);
 
@@ -531,11 +565,9 @@ public static class Program
         app.MapGet("/api/live", async () => Results.Json(await Extras.Live()));
         app.MapGet("/api/notifications", (long? since) => Results.Json(Extras.Notifications(since ?? 0)));
 
-        // ── OBS · 매크로 녹화 ──
+        // ── OBS ──
         app.MapGet("/api/obs", async () => Results.Json(await Obs.Info()));
         app.MapPost("/api/obs/config", (string url, string password) => { if (!string.IsNullOrWhiteSpace(url)) Cfg.ObsUrl = url; if (password != null) Cfg.ObsPassword = password; Cfg.Save(); return Results.Json(new { ok = true }); });
-        app.MapPost("/api/macro/record/start", () => { Extras.RecordStart(); return Results.Json(new { ok = true }); });
-        app.MapPost("/api/macro/record/stop", () => Results.Json(new { ok = true, steps = Extras.RecordStop() }));
 
         // ── Now 앱 연동 (NowApps.cs) ──
         app.MapGet("/api/now", () => Results.Json(NowApps.Status()));
@@ -613,9 +645,10 @@ public static class Program
     public static string StartupName => AppName + Profile;
     /// <summary>이미 실행 중인 DeckNow 창을 앞으로 (두 번째 실행에서 '열기')</summary>
     public static string ShowEventName => "Local\\TapDeck.Show" + Profile;
-    static void ShowExisting()
+    static void ShowExisting(bool quiet = false)
     {
         try { EventWaitHandle.OpenExisting(ShowEventName).Set(); }
+        catch when (quiet) { }
         catch { I18n.Box("실행 중인 TapDeck 을 열지 못했습니다 (관리자 권한으로 실행 중일 수 있음).\n작업 표시줄 오른쪽 트레이 아이콘을 확인하세요.", "TapDeck", MessageBoxButtons.OK, MessageBoxIcon.Information); }
     }
     public static string StartupArgs => "--tray" + (Profile.Length > 1 ? " --profile " + Profile.Substring(1) : "");

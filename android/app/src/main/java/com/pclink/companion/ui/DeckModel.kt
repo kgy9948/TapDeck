@@ -80,7 +80,7 @@ val DeckColors = listOf(
 
 val ActionTypes = linkedMapOf(
     "hotkey" to "단축키", "text" to "글자 입력", "key" to "키 하나", "launch" to "프로그램 실행", "launch_multi" to "여러 프로그램", "url" to "웹 주소", "http" to "웹 요청", "window" to "창 제어", "media" to "미디어",
-    "volume" to "볼륨", "app_volume" to "앱 볼륨", "mic" to "마이크", "obs" to "OBS", "power" to "전원", "now" to "Now 앱", "replay" to "Rewynd 리플레이", "renow_mixer" to "Rewynd 믹서", "macro" to "흐름 · 매크로", "command" to "명령 실행", "page" to "페이지 이동"
+    "volume" to "볼륨", "app_volume" to "앱 볼륨", "mic" to "마이크", "obs" to "OBS", "power" to "전원", "now" to "Now 앱", "replay" to "Rewynd 리플레이", "renow_mixer" to "Rewynd 믹서", "macro" to "흐름 · 매크로", "timer" to "타이머 · 스톱워치", "count" to "세기", "command" to "명령 실행", "page" to "페이지 이동"
 )
 /** 폰에 편집 칸이 없는 PC 전용 동작 (소리 · 출력 장치 …): 이름만 보여 주고 내용은 그대로 둔다 */
 val PcOnlyTypes = linkedMapOf("audio_device" to "출력 장치 바꾸기", "sound" to "소리 재생", "sound_stop" to "소리 모두 멈춤", "clipboard_text" to "클립보드에 글자 넣기", "open_folder" to "받은 파일 폴더 열기", "piece" to "화면 조각 누르기")
@@ -140,6 +140,8 @@ class ActionState(private val init: JSONObject?) {
         if (init?.has("name") == true) put("namefor", init.optString("path"))
         if (init?.optString("type") == "volume" || init?.optString("type") == "renow_mixer" || init?.optString("type") == "app_volume") put("mode", if (init.has("level")) "level" else if (init.has("mute")) "mute" else "delta")
     }
+    /** 타이머가 끝나면 할 동작 */
+    var then: ActionState? = null
     private val stash = HashMap<String, Map<String, String>>()
     /** 종류 바꾸기. 칸 이름이 같은 종류끼리(미디어 · 전원 · OBS 의 action, 창 · 리플레이의 op) 앞 종류의 값이 따라가지 않게 종류마다 따로 둔다 */
     fun pick(t: String) {
@@ -147,7 +149,8 @@ class ActionState(private val init: JSONObject?) {
         stash[type] = fields.toMap(); type = t; fields.clear(); stash[t]?.let { fields.putAll(it) }
     }
     /** 바뀌었는지 볼 때 쓰는 글 (화면이 스스로 채우는 칸은 빼고) */
-    fun sig() = type + fields.filter { it.key != "from" && it.key != "namefor" && it.value.isNotEmpty() }.toSortedMap() + if (type == "macro") steps.filterNot { it.isWhitespace() } else ""
+    fun sig(): String = type + fields.filter { it.key != "from" && it.key != "namefor" && it.key != "min" && it.key != "s" && !(it.value == "false" && it.key in setOf("vars", "up")) && it.value.isNotEmpty() }.toSortedMap() + (if (type == "macro") steps.filterNot { it.isWhitespace() } else "") + (if (type == "timer") timeSec().toString() + then?.sig() else "")
+    private fun timeSec(): Int = (if (fields["min"] != null || fields["s"] != null) (fields["min"]?.toIntOrNull() ?: 0) * 60 + (fields["s"]?.toIntOrNull() ?: 0) else fields["sec"]?.toIntOrNull() ?: 300).coerceIn(0, 86400)
 
     var steps by mutableStateOf(
         init?.optJSONArray("steps")?.toString(2)
@@ -223,10 +226,20 @@ class ActionState(private val init: JSONObject?) {
                     if (v.isNotEmpty()) a.put(p.optString("key"), v) else if (!p.optBoolean("optional")) return null to "'${p.optString("label")}' 칸을 채우세요"
                 }
             }
+            "count" -> { val set = f("op") == "set"; a.put("op", if (set) "set" else "add"); a.put(if (set) "to" else "by", f(if (set) "to" else "by").ifEmpty { if (set) "0" else "1" }.toIntOrNull() ?: return null to "숫자로 적으세요"); if (f("name").isNotEmpty()) a.put("name", f("name")) }
+            "timer" -> {
+                val op = f("op").ifEmpty { "toggle" }; a.put("op", op)
+                if (f("up") == "true") a.put("up", true) else {
+                    val s = timeSec(); if (s < 1) return null to "타이머 시간을 적으세요"; a.put("sec", s); if (f("title").isNotEmpty()) a.put("title", f("title"))
+                    val t = then; if (t != null) { val (d, e) = t.build(); if (d == null) return null to "끝나면 할 동작: $e"; a.put("done", d) } else f("done").takeIf { it.startsWith("{") }?.let { try { a.put("done", JSONObject(it)) } catch (_: Exception) {} }
+                }
+                if (op == "add") a.put("by", f("by").ifEmpty { "60" }.toIntOrNull() ?: return null to "숫자로 적으세요"); if (f("name").isNotEmpty()) a.put("name", f("name"))
+            }
             "page" -> if (f("page").isNotEmpty()) a.put("page", f("page"))
             // 폰에 칸이 없는 동작 (PC 에서 만든 것 · 새 버전의 것)은 받은 그대로
             else -> if (init?.optString("type") == type) return JSONObject(init.toString()) to null
         }
+        if (type in VarTypes && f("vars") == "true") a.put("vars", true)
         return a to null
     }
 }
@@ -256,6 +269,8 @@ fun actionSummary(a: JSONObject?): String {
         "command" -> "명령: ${a.optString("cmd").take(20)}"
         "renow_mixer" -> "Rewynd ${a.optString("channel")} " + if (a.has("level")) "${a.optInt("level")}%" else if (a.has("delta")) "${a.optInt("delta")}" else muteText(a)
         "now" -> "${a.optString("app")} · ${NowCatalog.opLabel(a.optString("app"), a.optString("op").ifEmpty { "open" })}"
+        "timer" -> (if (a.optBoolean("up")) "스톱워치" else "타이머 " + clockText(a.optInt("sec", 300))) + when (a.optString("op")) { "start" -> " 처음부터"; "add" -> " 시간 더하기"; "reset" -> " 처음으로"; else -> "" }
+        "count" -> if (a.optString("op") == "set") "세기 → ${a.optInt("to")}" else "세기 " + (if (a.optInt("by", 1) > 0) "+" else "") + a.optInt("by", 1)
         "page" -> "페이지 이동"
         else -> a.optString("type")
     }

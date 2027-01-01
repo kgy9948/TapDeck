@@ -355,6 +355,7 @@ public sealed partial class SubMonitorForm : Form
         else _rule = null;
         var btns = (pages[Math.Min(_deckPage, pages.Count - 1)]?["buttons"] as JsonArray)?.Where(b => b != null).ToList() ?? new(); var deck = CurDeck();
         var ask = btns.Where(b => b["stateFrom"] != null).Select(b => (key: deck.Key((string)b["id"]), from: b["stateFrom"].DeepClone())).ToList();
+        foreach (var b in btns) if (b["stateFrom"] == null && Marks.Is(b["action"])) { string k = deck.Key((string)b["id"]); var s = Marks.State(b["action"], k); if (!_live.TryGetValue(k, out var o) || o != s) { _live[k] = s; Invalidate(); } }
         if (ask.Count > 0 && Interlocked.Exchange(ref _busyLive, 1) == 0)
             Task.Run(async () =>
             {
@@ -386,7 +387,7 @@ public sealed partial class SubMonitorForm : Form
             });
     }
 
-    StateWatch.St? LiveOf(JsonNode b) => b["stateFrom"] != null && _live.TryGetValue(CurDeck().Key((string)b["id"]), out var s) ? s : null;
+    StateWatch.St? LiveOf(JsonNode b) => (b["stateFrom"] != null || Marks.Is(b["action"])) && _live.TryGetValue(CurDeck().Key((string)b["id"]), out var s) ? s : null;
     bool IsOn(JsonNode b) => LiveOf(b)?.S switch { "on" => true, "off" => false, _ => (string)b["kind"] == "toggle" && (bool?)b["state"] == true };
 
     DateTime _clipsAt;
@@ -453,10 +454,13 @@ public sealed partial class SubMonitorForm : Form
         try
         {
             var deck = CurDeck();
-            var r = await Task.Run(() => deck.RunButton(id, part, value, at?.X, at?.Y));
+            string me = I18n.T("서브 모니터"); JsonObject vals = null;
+            Task<(string message, bool? state, int, int, PressLog.Press press)> Go() => Task.Run(() => { PressLog.Who(me); return deck.RunButton(id, part, value, at?.X, at?.Y, vals, true); });
+            (string message, bool? state, int, int, PressLog.Press press) r;
+            try { r = await Go(); } catch (NeedValues q) { vals = DeckForms.Ask(this, q.Asks); if (vals == null) return; r = await Go(); }
             if (part != "set" && !string.IsNullOrWhiteSpace(r.message)) Toast(r.message, false);
             if (r.state != null) { _deckRev = -1; }
-            if (b["stateFrom"] != null || b["piece"] != null) { _live.TryRemove(deck.Key(id), out _); if (_pieces.TryGetValue(deck.Key(id), out var pc)) _pieces[deck.Key(id)] = pc with { at = default }; RefreshDeck(); }
+            if (b["stateFrom"] != null || b["piece"] != null || Marks.Is(b["action"])) { _live.TryRemove(deck.Key(id), out _); if (_pieces.TryGetValue(deck.Key(id), out var pc)) _pieces[deck.Key(id)] = pc with { at = default }; RefreshDeck(); }
         }
         catch (Exception ex) { Toast(ex.Message, true); }
         Invalidate();
@@ -887,7 +891,7 @@ public sealed partial class SubMonitorForm : Form
             else
                 _hits.Add(new Hit { R = r, Click = ms =>
                 {
-                    bool lng = ms >= longMs && bb["longAction"] != null; PointF? at = null;
+                    bool lng = ms >= longMs && (bb["longAction"] != null || Marks.Is(bb["action"])); PointF? at = null;
                     if (!lng && bb["piece"] != null && _pieces.TryGetValue(CurDeck().Key((string)bb["id"]), out var pc) && pc.im != null) { var q = PieceRect(r, pc.im); at = new(Math.Clamp((_pressPt.X - q.X) / q.Width, 0, 1), Math.Clamp((_pressPt.Y - q.Y) / q.Height, 0, 1)); }
                     RunTile(bb, lng ? "long" : "main", null, at);
                 } });
@@ -923,6 +927,7 @@ public sealed partial class SubMonitorForm : Form
             var st = g.Save(); g.SetClip(path, CombineMode.Intersect); g.Clear(Color.Black); g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(piece.im, PieceRect(r, piece.im)); g.Restore(st);
             if (piece.err != null) { using var dim = new SolidBrush(Color.FromArgb(170, 0, 0, 0)); g.FillPath(dim, path); }
         }
+        else if (live is { T.Length: > 0 } && b["stateFrom"] == null) { }   // 타이머 · 세기: 아래에서 그림 대신 수
         else if (img != null)
         {
             if (!_imgs.TryGetValue(img, out var im)) _imgs[img] = im = DeckEditor.DataUrlToImage(img);
@@ -972,6 +977,13 @@ public sealed partial class SubMonitorForm : Form
             if (Ch == Chrome.Win10) lr = new RectangleF(r.X + r.Width * 0.07f, r.Y + r.Height * 0.6f, r.Width * 0.86f, r.Height * 0.34f);
             if (piece.im != null) { using var strip = new SolidBrush(Color.FromArgb(150, 0, 0, 0)); g.FillRectangle(strip, r.X, lr.Y + lr.Height * 0.3f, r.Width, r.Bottom - lr.Y - lr.Height * 0.3f); lr.Y += lr.Height * 0.4f; lr.Height *= 0.6f; }
             TR(g, I18n.T(label), f, Rectangle.Round(lr), fg, lf | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        }
+        // 타이머 · 세기: 아이콘 자리 아래에 크게
+        if (live is { T.Length: > 0 } lv && b["stateFrom"] == null)
+        {
+            var nr = new RectangleF(r.X, r.Y + r.Height * 0.08f, r.Width, r.Height * (hideLabel ? 0.84f : 0.54f));
+            TR(g, lv.T, FA(r.Height * (lv.T.Length > 6 ? 0.19f : lv.T.Length > 4 ? 0.24f : 0.3f), FontStyle.Bold, false, DeckFam), Rectangle.Round(nr), lv.S == "off" && (string)b["action"]["type"] == "timer" ? Color.FromArgb(190, fg) : fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            if (lv.S == "done") { using var ring = new Pen(Color.Gold, Math.Max(3, r.Width * 0.035f)); g.DrawPath(ring, path); }
         }
         if (piece.err != null) TR(g, I18n.T(piece.err), FA(r.Height * 0.075f, FontStyle.Regular, false, DeckFam), Rectangle.Round(RectangleF.Inflate(r, -r.Width * 0.08f, -r.Height * 0.2f)), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
         if (live != null || b["piece"] == null)

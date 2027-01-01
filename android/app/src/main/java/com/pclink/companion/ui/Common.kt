@@ -17,6 +17,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Undo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,12 +102,30 @@ class Toaster {
     var message by mutableStateOf<String?>(null)
     var error by mutableStateOf(false)
     private var seq = 0
-    fun show(msg: String, isError: Boolean = false) { message = msg; error = isError; seq++ }
+    /** 방금 누른 것을 되돌릴 수 있으면: PC 의 누름 번호 · 되돌리면 어떻게 되는지 */
+    private var back by mutableStateOf<Pair<Int, String>?>(null)
+    fun show(msg: String, isError: Boolean = false) { message = msg; error = isError; back = null; seq++ }
+    /** 버튼을 누른 결과. 되돌릴 수 있으면 잠깐 [되돌리기] 를 함께 */
+    fun pressed(r: org.json.JSONObject, quiet: Boolean = false) {
+        val u = r.str("undo")?.takeIf { DeckPrefs.undo && r.has("press") }
+        if (quiet && u == null) return
+        message = if (quiet) tr("되돌리면: ") + tr(u!!) else r.optString("message", "실행"); error = false; back = u?.let { r.optInt("press") to it }; seq++
+    }
     @Composable
     fun Host(modifier: Modifier = Modifier) {
         val m = message
-        LaunchedEffect(m, seq) { if (m != null) { kotlinx.coroutines.delay(2600); message = null } }
-        if (m != null) {
+        LaunchedEffect(m, seq) { if (m != null) { kotlinx.coroutines.delay(if (back != null) 6000 else 2600); message = null; back = null } }
+        val scope = rememberCoroutineScope()
+        val b = back
+        if (m != null && b != null) Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+            Row(Modifier.padding(16.dp).background(Color(0xF02C2C36), RoundedCornerShape(12.dp)).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(m, color = Color.White, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false).padding(vertical = 12.dp))
+                TextButton(onClick = { val n = b.first; message = null; back = null; scope.launch { try { show(takeBack(n)) } catch (e: Exception) { show(e.message ?: "실패", true) }; DeckLive.rev() } }, modifier = Modifier.padding(horizontal = 6.dp).semantics { contentDescription = tr("되돌리면: ") + tr(b.second) }) {
+                    Icon(Icons.Filled.Undo, null, tint = Color(0xFFFFD27A), modifier = Modifier.size(18.dp)); Text(" 되돌리기", color = Color(0xFFFFD27A), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        else if (m != null) {
             Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                 Text(
                     m, color = Color.White, fontSize = 14.sp,

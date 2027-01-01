@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("setup", false) == true) com.pclink.companion.ui.SetupState.open()
         DeckSource.init(applicationContext)
         com.pclink.companion.ui.DrawerPrefs.init(applicationContext)
+        com.pclink.companion.ui.DeckPrefs.init(applicationContext)
         // Xiaomi Smart Band 의 DeckNow 요청을 PC 로 대신 보냄 (Mi Fitness 가 있고 AAR 을 넣어 빌드했을 때만)
         com.pclink.companion.watch.BandBridge.start(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -368,6 +369,7 @@ fun App(startTab: Tab?, activity: ComponentActivity) {
                 if (UiPrefs.menuEditing) MenuEditDialog { UiPrefs.menuEditing = false }
                 // 새 버전 알림 카드 (초기 설정 · 전체 화면 중에는 숨김 → 끝나면 보임)
                 if (!com.pclink.companion.ui.SetupState.show && !immersive) com.pclink.companion.ui.TopNotices(Modifier.align(Alignment.TopCenter))
+                com.pclink.companion.ui.DeckAskDialog()
                 toaster.Host(Modifier.align(Alignment.BottomCenter))
             }
             if (Idle.saverOn) ScreenSaver()

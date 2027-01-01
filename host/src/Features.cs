@@ -15,7 +15,7 @@ public static class Features
         new("audio",    "PC 소리 듣기",       "PC 에서 나는 소리를 폰/태블릿으로 보냄", new[] { "/ws/audio" }),
         new("mixer",    "볼륨·믹서",          "전체·앱별 볼륨, 출력 장치 바꾸기", new[] { "/api/mixer", "/api/volume:POST" }),
         new("media",    "미디어 조작",        "재생·일시정지·다음 곡, 지금 재생 중 정보", new[] { "/api/media" }),
-        new("deck",     "덱 버튼 실행",       "덱 버튼·단축키·앱 실행 동작", new[] { "/api/deck/run", "/api/deck/states", "/api/action" }),
+        new("deck",     "덱 버튼 실행",       "덱 버튼·단축키·앱 실행 동작", new[] { "/api/deck/run", "/api/deck/states", "/api/deck/presses", "/api/action" }),
         new("now",      "Now 앱 조작",        "이 PC 의 Now 앱 열기 · 정해 둔 동작 실행", new[] { "/api/now/run" }),
         new("files",    "파일 주고받기",      "폰/태블릿 ↔ PC 파일 보내기·받기", new[] { "/api/files" }),
         new("clipboard","클립보드",           "복사한 글·사진 주고받기", new[] { "/api/clipboard" }),
@@ -24,7 +24,6 @@ public static class Features
         new("sounds",   "사운드보드",         "PC 에서 효과음 재생", new[] { "/api/sounds" }),
         new("voice",    "TapDeck 마이크",     "가상 케이블 · 마이크 고르기 · 음성 변조 · 폰/태블릿을 PC 스피커로", new[] { "/api/voice" }),
         new("obs",      "OBS 조작",           "녹화·방송·장면 전환", new[] { "/api/obs" }),
-        new("macro",    "매크로 녹화",        "PC 키보드·마우스 입력 녹화", new[] { "/api/macro" }),
         new("notify",   "알림 보기",          "PC 알림을 폰/태블릿에 표시", new[] { "/api/notifications" }),
         new("theme",    "PC 테마 바꾸기",     "폰/태블릿에서 PC 창 테마 적용", new[] { "/api/theme:POST" }),
     };

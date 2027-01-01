@@ -50,6 +50,19 @@ public static class WindowControl
         }
     }
 
+    /// <summary>최소화 · 최대화 · 항상 위를 하기 전의 모습으로 되돌리는 일 (그 창이 없으면 null). 포커스는 옮기지 않는다</summary>
+    public static Action Snapshot(JsonNode a)
+    {
+        string op = ((string)a["op"] ?? "").Trim().ToLowerInvariant(), app = Norm((string)a["app"]);
+        IntPtr h = app.Length > 0 ? FindAppWindow(app) : GetForegroundWindow(); if (h == IntPtr.Zero || h == GetShellWindow()) return null;
+        bool max = IsZoomed(h), min = IsIconic(h), top = (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        return () =>
+        {
+            if (op == "topmost") { if (!SetWindowPos(h, top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) throw new InvalidOperationException("그 창이 이미 닫혔습니다"); return; }
+            if (!ShowWindowAsync(h, min ? 7 : max ? SW_MAXIMIZE : 4)) throw new InvalidOperationException("그 창이 이미 닫혔습니다");   // 7 = 최소화(활성 창 그대로) · 4 = 원래 크기(활성 창 그대로)
+        };
+    }
+
     /// <summary>그 앱의 창이 보이면 앞으로 (없으면 false)</summary>
     public static bool TryFront(string exe)
     {

@@ -188,5 +188,64 @@ bool Back(JsonNode b) { var d = b; for (int i = 0; i < 20; i++) { var c = DeckDi
     Eq(P("0,0,1000,800", 500, 400), new Rectangle(0, 0, 500, 400), "whole window scales"); var s = P("880,740,100,50", 60, 40); Ok(s.X >= 0 && s.Right <= 60 && s.Bottom <= 40, "stays inside a tiny window");
 }
 
+// ── 1.10: 값 넣기 ──
+{
+    string F(string a, string vals = null, bool ask = true) => Fill.Apply(J(a), vals == null ? null : J(vals).AsObject(), ask, () => "C&P").ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    bool Needs(Action f) { try { f(); return false; } catch (NeedValues) { return true; } } bool Bad(Action f) { try { f(); return false; } catch (NeedValues) { return false; } catch (ArgumentException) { return true; } }
+    Eq(F("""{"type":"text","text":"{date} {ask:x}"}"""), """{"type":"text","text":"{date} {ask:x}"}""", "old buttons with braces stay as they are");
+    Eq(F("""{"type":"text","text":"Hi {ask:x}, {묻기:y|z}!","vars":true}""", """{"x":"Kim","y":"Q"}"""), """{"type":"text","text":"Hi Kim, Q!","vars":true}""", "ask");
+    Ok(Needs(() => F("""{"type":"text","text":"{ask:x}","vars":true}""")), "asks"); Ok(Needs(() => F("""{"type":"text","text":"{ask:x|d}","vars":true}""")), "asks even with a default");
+    Eq((string)J(F("""{"type":"text","text":"{ask:x|d}","vars":true}""", null, false))["text"], "d", "default for those who can't ask"); Ok(Needs(() => F("""{"type":"text","text":"{ask:x}","vars":true}""", null, false)), "no default = error for old apps");
+    var q = Fill.Asks(J("""{"type":"macro","steps":[{"type":"url","url":"https://a/{ask:ch|a,b}","vars":true},{"type":"if","then":[{"type":"text","text":"{ask:ch} {ask:n}","vars":true}]}]}""")); Eq(string.Join("|", q.Select(x => x.Name + ":" + x.Default + ":" + x.Choices.Count)), "ch:a:2|n::0", "asks in steps, once each");
+    Eq((string)J(F("""{"type":"url","url":"https://a/?q={ask:x}","vars":true}""", """{"x":"a&b=ㄱ"}"""))["url"], "https://a/?q=a%26b%3D%E3%84%B1", "address"); Eq((string)J(F("""{"type":"url","url":"{ask:x}","vars":true}""", """{"x":"https://a/?b=c"}"""))["url"], "https://a/?b=c", "whole address");
+    Eq((string)J((string)J(F("""{"type":"http","url":"https://a","body":"{\"c\":\"{ask:x}\"}","vars":true}""", """{"x":"a\"b\n\\"}"""))["body"])["c"], "a\"b\n\\", "JSON body stays valid");
+    Eq((string)J(F("""{"type":"http","url":"https://a","headers":"X: {ask:x}","vars":true}""", """{"x":"1\r\nY: 2"}"""))["headers"], "X: 1 Y: 2", "no second header");
+    Eq((string)J(F("""{"type":"text","text":"{clipboard}","vars":true}"""))["text"], "C&P", "clipboard"); Ok(Bad(() => F("""{"type":"command","cmd":"echo {clipboard}","vars":true}""")), "no clipboard in commands");
+    foreach (var x in new[] { "a & calc", "%PATH%", "a|b", "\"", "a\nb", "^", "!x!", "(a)" }) Ok(Bad(() => Fill.Apply(J("""{"type":"command","cmd":"echo {ask:x}","vars":true}"""), new JsonObject { ["x"] = x }, true)), "command refuses " + x);
+    Ok(Bad(() => Fill.Apply(J("""{"type":"launch","path":"a.exe","args":"--t \"{ask:x}\"","vars":true}"""), new JsonObject { ["x"] = "\" --evil" }, true)), "argument can't break out");
+}
+
+// ── 1.10: 타이머 · 세기 ──
+{
+    var now = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc); Marks.Now = () => now; var fin = new List<string>(); Marks.Finished = (t, a) => fin.Add(t + "|" + a?["type"]);
+    var tm = J("""{"type":"timer","sec":90,"title":"Tea","done":{"type":"sound"}}"""); string S(JsonNode a, string k = "|b") => Marks.State(a, k) is var s ? s.S + " " + s.T : "";
+    Eq(S(tm), "off 1:30", "idle"); Marks.Run(tm, "|b"); now = now.AddSeconds(30); Eq(S(tm), "on 1:00", "running"); Marks.Run(tm, "|b"); now = now.AddSeconds(500); Eq(S(tm), "off 1:00", "paused"); Marks.Run(tm, "|b"); now = now.AddSeconds(59); Marks.Tick(); Eq(fin.Count, 0, "not yet"); now = now.AddSeconds(1); Marks.Tick(); Marks.Tick();
+    Eq(string.Join(",", fin), "Tea|sound", "ends once, with its action"); Eq(S(tm), "done 0:00", "done"); Marks.Run(tm, "|b"); Eq(S(tm), "off 1:30", "a tap after the end = back to the start");
+    Marks.Run(tm, "|b"); now = now.AddSeconds(10); Eq(S(tm, "|other"), "off 1:30", "each button its own"); Marks.Run(Marks.Reset(tm), "|b/long"); Eq(S(tm), "off 1:30", "long press = reset the same timer");
+    Marks.Run(J("""{"type":"timer","op":"add","by":60,"sec":90}"""), "|b"); Eq(S(tm), "on 2:30", "add time starts it"); var (m0, k0) = Marks.Peek(tm, "|b"); Marks.Run(Marks.Reset(tm), "|b"); Marks.Put(k0, m0); Eq(S(tm), "on 2:30", "put back");
+    var up = J("""{"type":"timer","up":true,"name":"Run"}"""); Marks.Run(up, "|u"); now = now.AddSeconds(3725); Eq(S(up, "|elsewhere"), "on 1:02:05", "stopwatch, shared by name");
+    var ct = J("""{"type":"count","by":2}"""); Marks.Run(ct, "|c"); Marks.Run(ct, "|c"); Eq(S(ct, "|c"), "off 4", "count"); Marks.Run(Marks.Reset(ct), "|c/long"); Eq(S(ct, "|c"), "off 0", "count reset"); Marks.Run(ct, "editor|c"); Eq(S(ct, "editor|c"), "off 0", "trying out in the editor counts nothing");
+    Marks.Now = () => DateTime.UtcNow;
+}
+
+// ── 1.10: 덱 파일 살펴보기 · 비밀 빼기 ──
+{
+    JsonObject D(string buttons) => DeckCheck.Clean(J("{\"pages\":[{\"id\":\"p\",\"name\":\"P\",\"buttons\":[" + buttons + "]}]}"));
+    string Risk(string b) => string.Join(",", DeckReview.Look(D(b)).Select(x => x.risk + x.what));
+    Eq(Risk("""{"label":"a","action":{"type":"hotkey","keys":"ctrl+c"}},{"action":{"type":"volume","delta":5}},{"action":{"type":"media"}}"""), "", "harmless deck");
+    foreach (var b in new[] { """{"action":{"type":"hotkey","keys":"win+r"}}""", """{"action":{"type":"launch","path":"a.exe"}}""", """{"longAction":{"type":"command","cmd":"x"}}""", """{"action":{"type":"window","op":"focus","app":"a","path":"evil.exe"}}""", """{"stateFrom":{"kind":"http","url":"http://router.local/"}}""",
+        """{"offAction":{"type":"macro","steps":[{"type":"if","from":{"kind":"mute"},"then":[],"else":[{"type":"repeat","steps":[{"type":"text","text":"x"}]}]}]}}""", """{"action":{"type":"timer","done":{"type":"launch","path":"b.exe"}}}""", """{"action":{"type":"wait","from":{"kind":"http","url":"http://x"}}}""", """{"action":{"type":"url","url":"steam://run/1"}}""", """{"deepAction":{"type":"launch_multi","apps":[{"path":"a"}]}}""" })
+    { Ok(Risk(b).StartsWith("2"), "risky: " + b); var d = D(b); Ok(DeckReview.Defuse(d).Count == 1 && !DeckReview.Look(d).Any(x => x.risk > 1), "defused: " + b); }
+    var s = D("""
+    {"label":"Light","action":{"type":"http","url":"https://u:p@h/api?token=AAA&x=1","headers":"Authorization: Bearer BBB\nAccept: */*","body":"{\"api_key\":\"CCC\",\"v\":\"keep\"}"},"stateFrom":{"kind":"http","url":"http://h/?access_token=DDD","headers":"X-Api-Key: EEE"}},
+    {"label":"Hook","action":{"type":"macro","steps":[{"type":"http","url":"https://discord.com/api/webhooks/123/FFF_f-f"},{"type":"repeat","from":{"kind":"http","url":"http://h?key=GGG"},"steps":[]}]}},
+    {"label":"My password","action":{"type":"text","text":"HHH"}},{"label":"Run","action":{"type":"launch","path":"a","args":"--password III --name keep"}},{"label":"Hi","action":{"type":"text","text":"keep me"}}
+    """); int n = DeckReview.Strip(s).Count; string o = s.ToJsonString();
+    foreach (var x in new[] { "AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH", "III", "u:p@" }) Ok(!o.Contains(x), "secret gone: " + x);
+    Ok(o.Contains("keep me") && o.Contains("--name keep") && o.Contains("Accept: */*") && o.Contains("x=1") && n >= 9, "the rest stays " + n); Eq(DeckReview.Strip(s).Count, 0, "twice = nothing more");
+}
+
+// ── 1.10: 업데이트 파일의 주소 · PIN 증명 ──
+{
+    Eq(UpdateCheck.Setup("https://github.com/kgy9948/TapDeck/releases/download/v1.10.0/TapDeck-1.10.0-Setup.exe"), "TapDeck-1.10.0-Setup.exe", "our file");
+    foreach (var u in new[] { "https://github.com/evil/TapDeck/releases/download/v1/TapDeck-1.0.0-Setup.exe", "http://github.com/kgy9948/TapDeck/releases/download/v1/TapDeck-1.0.0-Setup.exe", "https://github.com.evil.com/kgy9948/TapDeck/releases/download/v1/TapDeck-1.0.0-Setup.exe", "https://github.com/kgy9948/TapDeck/releases/download/v1/TapDeck-1%5C..%5C..%5Cx-Setup.exe", "https://github.com/kgy9948/TapDeck/releases/download/../TapDeck-1.0.0-Setup.exe", "https://github.com/kgy9948/TapDeck/raw/main/TapDeck-1.0.0-Setup.exe" }) Eq(UpdateCheck.Setup(u), null, "not ours: " + u);
+    string f = Path.GetTempFileName(); File.WriteAllText(f, "hello"); bool threw = false; UpdateCheck.Hold(f, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+    try { File.WriteAllText(f, "evil"); } catch (IOException) { threw = true; } Ok(threw, "a checked file can't be swapped"); string f2 = Path.GetTempFileName(); threw = false; try { UpdateCheck.Hold(f2, new string('0', 64)); } catch (IOException) { threw = true; } Ok(threw && !File.Exists(f2), "a wrong file is deleted"); try { File.Delete(f); } catch { }
+    byte[] K(string p1, string p2, string fp1, string fp2) { var a = new Secure.Side(p1, "id"); var b = new Secure.Side(p2, "id"); var k1 = a.Key(b.Mine, true, fp1, "id"); var k2 = b.Key(a.Mine, false, fp2, "id"); return k1.SequenceEqual(k2) ? k1 : null; }
+    Ok(K("123456", "123456", "f", "f") != null, "same PIN = same key"); Ok(K("123456", "123457", "f", "f") == null, "other PIN"); Ok(K("123456", "123456", "f", "g") == null, "somebody in between (other certificate)");
+    var side = new Secure.Side("1", "id"); foreach (var v in new byte[] { 0, 1 }) { var z = new byte[384]; z[383] = v; Ok(side.Key(z, true, "f", "id") == null, "trivial value " + v); } Ok(side.Key(new byte[10], true, "f", "id") == null, "short value");
+    File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "pair-vector.txt"), Convert.ToHexString(Secure.Hash(System.Text.Encoding.UTF8.GetBytes("a"), System.Text.Encoding.UTF8.GetBytes("한글"))));
+}
+
 Console.WriteLine($"{good} ok, {bad} failed");
 return bad == 0 ? 0 : 1;

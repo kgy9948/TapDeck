@@ -26,14 +26,17 @@ import java.util.concurrent.TimeUnit
  * 저장된 PC. address = 지금 쓰는 주소, alts = 이 PC 의 다른 주소들 (공유기 LAN · Tailscale 같은 VPN).
  * 지금 주소로 안 되면 alts 중 응답하는 것으로 자동 전환한다.
  */
-data class SavedHost(val id: String, val name: String, val address: String, val port: Int, val token: String, val alts: List<String> = emptyList()) {
-    val base get() = "http://$address:$port"
+data class SavedHost(val id: String, val name: String, val address: String, val port: Int, val token: String, val alts: List<String> = emptyList(),
+                     /** PC 인증서의 지문. 있으면 늘 암호화로만 연결하고, 지문이 다르면 아무것도 보내지 않는다 (Secure.kt) */
+                     val fp: String = "") {
+    val base get() = baseAt(address)
+    fun baseAt(a: String) = (if (fp.isEmpty()) "http" else "https") + "://$a:$port"
     /** 시도할 주소 전부 (지금 주소 먼저) */
     val addresses get() = (listOf(address) + alts).filter { it.isNotBlank() }.distinct()
-    fun toJson() = JSONObject().put("id", id).put("name", name).put("address", address).put("port", port).put("token", token).put("alts", JSONArray(alts))
+    fun toJson() = JSONObject().put("id", id).put("name", name).put("address", address).put("port", port).put("token", token).put("alts", JSONArray(alts)).apply { if (fp.isNotEmpty()) put("fp", fp) }
     companion object {
         fun from(o: JSONObject) = SavedHost(o.optString("id"), o.optString("name"), o.optString("address"), o.optInt("port", 48101), o.optString("token"),
-            o.optJSONArray("alts")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } } ?: emptyList())
+            o.optJSONArray("alts")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } } ?: emptyList(), o.optString("fp"))
         /** 100.64.0.0/10 — Tailscale 등 VPN */
         fun isVpn(ip: String): Boolean { val p = ip.split('.'); return p.size == 4 && p[0] == "100" && (p[1].toIntOrNull() ?: 0) in 64..127 }
         /** 공유기 안쪽 주소 (10/8 · 172.16/12 · 192.168/16) */
@@ -53,9 +56,9 @@ data class WolTarget(val name: String, val mac: String, val ip: String?, val mas
 }
 
 /** 검색으로 찾은 PC */
-data class FoundHost(val id: String, val name: String, val address: String, val port: Int)
+data class FoundHost(val id: String, val name: String, val address: String, val port: Int, val tls: Boolean? = null)
 
-class ApiException(val code: Int, message: String) : IOException(message)
+class ApiException(val code: Int, message: String, val extra: JSONObject? = null) : IOException(message)
 
 /**
  * DeckNow 호스트와 통신 (REST + WebSocket + UDP 검색).
@@ -63,7 +66,7 @@ class ApiException(val code: Int, message: String) : IOException(message)
  */
 object PcClient {
     private const val JSON = "application/json; charset=utf-8"
-    val http: OkHttpClient = OkHttpClient.Builder()
+    val http: OkHttpClient = Secure.pinned(OkHttpClient.Builder()) { a, fp -> host?.let { it.fp == fp && a in it.addresses } == true || savedHosts().any { it.fp == fp && a in it.addresses } }
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
@@ -78,6 +81,8 @@ object PcClient {
         val cur = prefs.getString("current", null)
         host = savedHosts().firstOrNull { it.id == cur } ?: savedHosts().firstOrNull()
         watchNetwork(ctx)
+        // 예전에 페어링한 PC 면 암호화로 바꿀 수 있는지 한 번 물어본다
+        host?.takeIf { it.fp.isEmpty() && it.token.isNotEmpty() }?.let { h -> Thread { probeAddrs(h.address, h) }.start() }
     }
 
     // ── 주소 자동 전환 (LAN ↔ Tailscale 같은 VPN) ──
@@ -93,11 +98,43 @@ object PcClient {
 
     /** 같은 PC 가 응답하면 그 PC 가 알려 준 주소들 (예: PC 가 UPnP 로 연 공유기 바깥 주소), 아니면 null */
     private fun probeAddrs(address: String, h: SavedHost): List<String>? = try {
-        probeHttp.newCall(Request.Builder().url("http://$address:${h.port}/api/hello").build()).execute().use { r ->
+        probeHttp.newCall(Request.Builder().url("${h.baseAt(address)}/api/hello").build()).execute().use { r ->
             if (!r.isSuccessful) null
-            else JSONObject(r.body?.string() ?: "{}").let { o -> if (o.optString("id") == h.id) addrsOf(o) else null }
+            else JSONObject(r.body?.string() ?: "{}").let { o -> if (o.optString("id") == h.id) { if (h.fp.isEmpty() && o.optBoolean("tls")) secure(h, address); addrsOf(o) } else null }
         }
-    } catch (_: Exception) { null }
+    } catch (e: Exception) { if (h.fp.isNotEmpty() && e is javax.net.ssl.SSLException) changed = h.id; null }
+
+    /** 지문이 달라졌거나 암호화를 받지 않는 PC (id). 다시 페어링해야 함 */
+    private val _changed = androidx.compose.runtime.mutableStateOf<String?>(null)
+    var changed: String? get() = _changed.value; private set(v) { _changed.value = v }
+    private val upLock = Any()
+    /** 인증서를 가리지 않고 연결해 지문만 본다. 토큰처럼 비밀인 것은 보내지 않는다 */
+    private fun loose() = Secure.Loose(http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS))
+    private fun post(c: Secure.Loose, url: String, o: JSONObject): Pair<JSONObject, String> = c.http.newCall(Request.Builder().url(url).post(o.toString().toRequestBody(JSON.toMediaType())).build()).execute().use { r ->
+        val t = r.body?.string() ?: ""; val j = try { JSONObject(t) } catch (_: Exception) { JSONObject() }
+        if (!r.isSuccessful) throw ApiException(r.code, j.optString("error", "HTTP ${r.code}"))
+        j to c.fp.ifEmpty { throw IOException("암호화된 연결이 아닙니다") }
+    }
+
+    /** 예전에 페어링한 PC 가 1.10 으로 올라감: 토큰을 보내지 않고 서로 확인한 다음 새 토큰을 받아 암호화로 바꾼다 */
+    private fun secure(h0: SavedHost, address: String): Unit = synchronized(upLock) {
+        val h = savedHosts().firstOrNull { it.id == h0.id } ?: return
+        if (h.fp.isNotEmpty() || h.token.isEmpty()) return
+        try {
+            val c = loose(); val root = "https://$address:${h.port}"
+            c.http.newCall(Request.Builder().url("$root/api/hello").build()).execute().close(); val fp = c.fp.ifEmpty { return }
+            val key = Secure.hex(Secure.sha(h.token.toByteArray())).uppercase().toByteArray(); val n = Secure.nonce()
+            val (o, seen) = post(c, "$root/api/pair/upgrade", JSONObject().put("nonce", n).put("proof", Secure.mac(key, "app", n, fp)))
+            val t = o.optString("token")
+            if (seen != fp || t.isEmpty() || !Secure.same(o.optString("proof"), Secure.mac(key, "pc", n, fp, t))) return
+            synchronized(switchLock) {
+                val cur = savedHosts().firstOrNull { it.id == h.id } ?: return
+                val nh = cur.copy(token = t, fp = fp); saveHosts(savedHosts().map { if (it.id == nh.id) nh else it })
+                if (host?.id == nh.id) { host = nh; addressRev++ }
+            }
+            android.util.Log.i("PcClient", "암호화 연결로 바꿈: ${h.name}")
+        } catch (e: Exception) { android.util.Log.w("PcClient", "암호화로 바꾸지 못함: $e") }
+    }
 
     /** 우선순위: LAN → VPN → 나머지 (같으면 지금 주소 먼저) */
     private fun ordered(h: SavedHost): List<String> =
@@ -242,7 +279,7 @@ object PcClient {
     suspend fun hello(address: String, port: Int): FoundHost = withContext(Dispatchers.IO) {
         val o = JSONObject(call(Request.Builder().url("http://$address:$port/api/hello").build()))
         learnAddresses(o.getString("id"), listOf(address) + addrsOf(o))
-        FoundHost(o.getString("id"), o.optString("name"), address, o.optInt("port", port))
+        FoundHost(o.getString("id"), o.optString("name"), address, o.optInt("port", port), o.optBoolean("tls"))
     }
 
     /** PIN 입력 창을 열었음을 PC 에 알림 → PC 가 PIN 과 함께 알림을 띄움 (예전 PC 버전이면 404 · 실패해도 무시) */
@@ -254,13 +291,32 @@ object PcClient {
     }
 
     suspend fun pair(h: FoundHost, pin: String): SavedHost = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("pin", pin.filter { it.isDigit() }).put("device", deviceName).toString()
+        val digits = pin.filter { it.isDigit() }
+        val tls = try { hello(h.address, h.port).tls == true } catch (e: ApiException) { false }
+        if (tls) return@withContext pairSecure(h, digits)
+        val body = JSONObject().put("pin", digits).put("device", deviceName).toString()
         val o = JSONObject(call(Request.Builder().url("http://${h.address}:${h.port}/api/pair").post(body.toRequestBody(JSON.toMediaType())).build()))
         val saved = SavedHost(o.optString("id", h.id), o.optString("name", h.name), h.address, h.port, o.getString("token"), addrsOf(o).filter { it != h.address })
         saveHosts(savedHosts().filterNot { it.id == saved.id } + saved)
         select(saved)
         try { refreshWol(saved) } catch (_: Exception) {}
         saved
+    }
+
+    /** PIN 을 보내지 않고, PC 와 이 앱이 같은 PIN 을 안다는 것만 서로 증명한다 (가운데에서 대신 답하는 쪽은 증명하지 못함) */
+    private suspend fun pairSecure(h: FoundHost, pin: String): SavedHost {
+        val c = loose(); val root = "https://${h.address}:${h.port}"
+        val me = Secure.Side(pin, h.id)
+        val (s, fp) = post(c, "$root/api/pair/start", JSONObject().put("a", Secure.hex(me.mine)))
+        val key = (if (s.optString("id") == h.id) me.key(Secure.unhex(s.optString("b")), true, fp) else null) ?: throw IOException("이 PC 를 확인하지 못했습니다. 다시 해 보세요")
+        val (o, fp2) = post(c, "$root/api/pair/finish", JSONObject().put("sid", s.optString("sid")).put("device", deviceName).put("proof", Secure.mac(key, "app", deviceName)))
+        val token = o.optString("token")
+        if (fp2 != fp || token.isEmpty() || !Secure.same(o.optString("proof"), Secure.mac(key, "pc", token))) throw IOException("PC 가 맞는지 확인하지 못해 연결하지 않았습니다. PC 에서 '새 PIN' 을 누르고 다시 해 보세요")
+        val saved = SavedHost(h.id, o.optString("name", h.name), h.address, h.port, token, addrsOf(o).filter { it != h.address }, fp)
+        saveHosts(savedHosts().filterNot { it.id == saved.id } + saved); if (changed == h.id) changed = null
+        select(saved); addressRev++
+        try { refreshWol(saved) } catch (_: Exception) {}
+        return saved
     }
 
     // ── Wake-on-LAN / Wake-on-WLAN ──
@@ -343,6 +399,13 @@ object PcClient {
     private fun callFull(req: Request): Pair<String, okhttp3.Headers> {
         try { return call0(req) }
         catch (e: IOException) {
+            // 토큰을 보내기 전에 막힌 것: PC 를 다시 깔았거나, 예전 버전으로 되돌렸거나, 다른 PC 가 그 주소를 쓰고 있음
+            if (e is javax.net.ssl.SSLHandshakeException || e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLProtocolException) {
+                host?.let { h -> if (h.fp.isNotEmpty() && req.url.host == h.address) changed = h.id }
+                val nh = host?.takeIf { it.addresses.size > 1 }?.let { switchAddress() }
+                if (nh != null && nh.address != req.url.host) { changed = null; return call0(req.newBuilder().url(req.url.newBuilder().host(nh.address).build()).build()) }
+                throw IOException("페어링한 PC 가 맞는지 확인하지 못해 연결을 멈췄습니다. PC 의 TapDeck 을 다시 설치했거나 예전 버전으로 바꿨다면 'PC 연결' 에서 다시 페어링하세요")
+            }
             if (e is ApiException || !(req.method == "GET" || neverSent(e))) throw e
             val h = host ?: throw e
             if (req.url.host != h.address || h.addresses.size < 2) throw e
@@ -356,8 +419,8 @@ object PcClient {
         http.newCall(req).execute().use { r ->
             val text = r.body?.string() ?: ""
             if (!r.isSuccessful) {
-                val msg = try { JSONObject(text).optString("error", text) } catch (_: Exception) { text.ifBlank { "HTTP ${r.code}" } }
-                throw ApiException(r.code, msg)
+                val o = try { JSONObject(text) } catch (_: Exception) { null }
+                throw ApiException(r.code, o?.optString("error", text) ?: text.ifBlank { "HTTP ${r.code}" }, o)
             }
             return text to r.headers
         }
@@ -394,7 +457,7 @@ object PcClient {
     }
 
     /** 덱 동작 / 임의 동작 실행. key: 이 기기에만 저장한 덱의 버튼 (흐름을 다시 눌러 멈출 수 있게) */
-    suspend fun action(a: JSONObject, key: String? = null) = post("/api/action" + if (key == null) "" else "?key=$key", a)
+    suspend fun action(a: JSONObject, key: String? = null) = com.pclink.companion.ui.DeckAsk.with { v -> post("/api/action?ask=1" + if (key == null) "" else "&key=$key", if (v == null) a else JSONObject(a.toString()).put("asks", v)) }
 
     /** 답이 글자가 아닌 요청 (화면 조각): 상태 코드 · 내용 · 머리글 하나 */
     class Raw(val code: Int, val bytes: ByteArray, val head: String?)
@@ -420,7 +483,7 @@ object PcClient {
     fun url(path: String, ws: Boolean = false): String {
         val h = host ?: return ""
         val sep = if (path.contains('?')) '&' else '?'
-        val base = if (ws) h.base.replaceFirst("http", "ws") else h.base
+        val base = if (ws) h.base.replaceFirst("http", "ws") else h.base   // https → wss
         return "$base$path${sep}token=${h.token}"
     }
 

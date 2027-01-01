@@ -100,7 +100,7 @@ public sealed partial class HostWindow : ThemedForm
         // 두 번째로 실행하면서 '열기' 를 고른 경우: 이 창을 앞으로
         var ui = SynchronizationContext.Current;
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
-        _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (o, t) => ui?.Post(_ => { if (!IsDisposed) ShowMe(); }, null), null, -1, false);
+        _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (o, t) => ui?.Post(_ => { if (IsDisposed) return; ShowMe(); try { using var ok = EventWaitHandle.OpenExisting(Program.ShowEventName + ".Done"); ok.Set(); } catch { } }, null), null, -1, false);
         _tray.BalloonTipClicked += (s, e) => { var a = _balloonClick; _balloonClick = null; a?.Invoke(); };
         Program.Notifier = (title, text, click) => BeginInvoke(new Action(() => { _balloonClick = click; _tray.ShowBalloonTip(3000, I18n.T(title), I18n.T(text), ToolTipIcon.Info); }));
         Program.ThemeChanged = name => BeginInvoke(new Action(() => { ThemeKit.Set(name); Build(); SubMonitorForm.Current?.Invalidate(); }));
@@ -395,11 +395,23 @@ public sealed partial class HostWindow : ThemedForm
         var alerts = L.Stack(nPair, nConn);
         alerts.Margin = new Padding(0, T.Dpi(8), 0, 0);
         conn.Body.Controls.Add(alerts, 0, 3); conn.Body.SetColumnSpan(alerts, 2);
+        // 암호화: 1.10 앱은 자동으로. 예전 앱 · 샤오미 시계는 켜면 끊긴다
+        if (Secure.On)
+        {
+            var only = new TCheck("암호화한 연결만 받기") { Checked = Program.Cfg.SecureOnly };
+            only.CheckedChanged += (s, e) =>
+            {
+                int plain; lock (Program.Cfg.Devices) plain = Program.Cfg.Devices.Count(d => !d.Secure);
+                if (only.Checked && plain > 0 && I18n.Box(this, string.Format(I18n.T("아직 암호화하지 않고 연결하는 기기가 {0}대 있습니다. 켜면 그 기기는 TapDeck 을 1.10 이상으로 올릴 때까지 연결되지 않습니다. 켤까요?"), plain), Program.AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) { only.Checked = false; return; }
+                Program.Cfg.SecureOnly = only.Checked; Program.Cfg.Save(); if (only.Checked) LiveCalls.DropPlain();
+            };
+            alerts.Controls.Add(only); alerts.Controls.Add(Sub("1.10 이상의 폰/태블릿 · Wear OS 앱은 자동으로 암호화해 연결합니다. 샤오미 시계 앱은 직접 연결할 때 암호화를 할 수 없어, 이것을 켜면 폰을 거쳐야 합니다."));
+        }
 
         // ── 페어링된 기기 ──
         var dev = Card(f, "페어링된 기기", "기기를 고르고 오른쪽 클릭이나 Delete → 연결 해제");
         _devices = new ListView { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, BorderStyle = BorderStyle.None, Height = T.Dpi(130), Dock = DockStyle.Fill, Margin = new Padding(0) };
-        _devices.Columns.Add("기기", T.Dpi(300)); _devices.Columns.Add("마지막 연결", T.Dpi(160));
+        _devices.Columns.Add("기기", T.Dpi(260)); _devices.Columns.Add("마지막 연결", T.Dpi(120)); _devices.Columns.Add("연결 방식", T.Dpi(160));
         _devices.OwnerDraw = true;
         _devices.DrawColumnHeader += (s, e) =>
         {
@@ -413,7 +425,7 @@ public sealed partial class HostWindow : ThemedForm
             TextRenderer.DrawText(e.Graphics, I18n.T(e.SubItem.Text), T.Cur.Font, Rectangle.Inflate(e.Bounds, -6, 0), e.Item.ForeColor == SystemColors.WindowText ? T.Cur.Text : e.Item.ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
         };
         var lv = _devices;
-        lv.Resize += (s, e) => { if (lv.Columns.Count == 2) lv.Columns[1].Width = Math.Max(T.Dpi(120), lv.ClientSize.Width - lv.Columns[0].Width); };
+        lv.Resize += (s, e) => { if (lv.Columns.Count == 3) lv.Columns[2].Width = Math.Max(T.Dpi(120), lv.ClientSize.Width - lv.Columns[0].Width - lv.Columns[1].Width); };
         var devMenu = new ContextMenuStrip { Renderer = new TMenuRenderer() };
         void Unpair()
         {
@@ -433,7 +445,8 @@ public sealed partial class HostWindow : ThemedForm
         var b2 = new TButton("덱 편집…", BtnKind.Normal, ""); b2.Click += (s, e) => OpenDeckEditor();
         var b3 = new TButton("가상 모니터…", BtnKind.Normal, ""); b3.Click += (s, e) => OpenVirtualDisplay();
         var b4 = new TButton("받은 파일 폴더", BtnKind.Normal, ""); b4.Click += (s, e) => Extras.OpenFolder("inbox");
-        Span(go, L.Row(b1, b2, b3, b4));
+        var b5 = new TButton("누름 기록…", BtnKind.Normal, ""); b5.Click += (s, e) => { using var lf = DeckForms.LogForm(); lf.ShowDialog(this); };
+        Span(go, L.Row(b1, b2, b5, b3, b4));
     }
 
     static Bitmap _logo;
@@ -1653,8 +1666,8 @@ public sealed partial class HostWindow : ThemedForm
         _devices.Items.Clear();
         lock (Program.Cfg.Devices)
             foreach (var d in Program.Cfg.Devices.OrderByDescending(d => d.LastSeen))
-                _devices.Items.Add(new ListViewItem(new[] { d.Name, d.LastSeen.ToString("MM-dd HH:mm") }) { Tag = d.Id });
-        if (_devices.Items.Count == 0) _devices.Items.Add(new ListViewItem(new[] { "(아직 없음)", "" }) { ForeColor = T.Cur.SubText });
+                _devices.Items.Add(new ListViewItem(new[] { d.Name, d.LastSeen.ToString("MM-dd HH:mm"), d.Secure || d.LastTls == true ? "암호화" : "암호화 안 됨 (예전 앱)" }) { Tag = d.Id });
+        if (_devices.Items.Count == 0) _devices.Items.Add(new ListViewItem(new[] { "(아직 없음)", "", "" }) { ForeColor = T.Cur.SubText });
         _devices.EndUpdate();
     }
 

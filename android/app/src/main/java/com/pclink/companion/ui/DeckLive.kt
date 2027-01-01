@@ -69,11 +69,11 @@ private fun waits(a: JSONObject): Long = a.optJSONArray("steps")?.objects()?.sum
 @Composable
 fun DeckLivePoller(buttons: List<JSONObject>) {
     val owner = LocalLifecycleOwner.current
-    val watch = buttons.filter { b -> b.has("stateFrom") || listOf("action", "longAction", "offAction").any { runsOn(b.optJSONObject(it)) } }
-    val sig = watch.joinToString("|") { it.optString("id") + it.opt("stateFrom") } + DeckSource.mode
+    val watch = buttons.filter { b -> b.has("stateFrom") || markFrom(b) != null || listOf("action", "longAction", "offAction").any { runsOn(b.optJSONObject(it)) } }
+    val sig = watch.joinToString("|") { it.optString("id") + (it.opt("stateFrom") ?: markFrom(it)) } + DeckSource.mode
     LaunchedEffect(sig) {
         if (watch.isEmpty()) return@LaunchedEffect
-        val items = JSONArray(watch.map { JSONObject().put("id", it.optString("id")).put("from", it.optJSONObject("stateFrom") ?: JSONObject()) })
+        val items = JSONArray(watch.map { JSONObject().put("id", it.optString("id")).put("from", it.optJSONObject("stateFrom") ?: markFrom(it) ?: JSONObject()) })
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 if (DeckLive.supported) try {

@@ -11,6 +11,13 @@ public sealed class PairedDevice
     public string TokenHash { get; set; } = "";
     public DateTime Paired { get; set; }
     public DateTime LastSeen { get; set; }
+    /// <summary>암호화로 연결하는 기기: 이 토큰은 암호화하지 않은 연결에서는 받지 않는다 (Secure.cs)</summary>
+    public bool Secure { get; set; }
+    /// <summary>암호화로 바꾸며 새로 준 토큰. 기기가 처음 쓰는 순간 TokenHash 자리로 (답을 못 받았으면 예전 토큰으로 다시 바꿀 수 있게)</summary>
+    public string NextHash { get; set; }
+    /// <summary>지금 암호화로 연결하고 있는지 (화면 표시용)</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool? LastTls { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public string OldHash; [System.Text.Json.Serialization.JsonIgnore] public DateTime OldUntil;
 }
 
 /// <summary>%APPDATA%\PCLink\config.json</summary>
@@ -23,6 +30,10 @@ public sealed class HostConfig
     public List<PairedDevice> Devices { get; set; } = new();
     /// <summary>전원 끄기/다시 시작을 원격으로 허용</summary>
     public bool AllowPowerOff { get; set; } = true;
+    /// <summary>암호화한 연결만 받기 (1.10 보다 예전 폰 · 시계 앱은 연결되지 않음)</summary>
+    public bool SecureOnly { get; set; } = false;
+    /// <summary>누름 기록과 방금 누른 것 되돌리기 (메모리에만)</summary>
+    public bool PressLog { get; set; } = true;
     /// <summary>덱 버튼의 '명령 실행'(셸) 동작 허용</summary>
     public bool AllowCommands { get; set; } = false;
     public string FfmpegPath { get; set; } = "";
@@ -181,11 +192,22 @@ public sealed class Auth
         lock (_pinLock) return PairOne(pin, deviceName);
     }
 
-    (bool ok, string token, string error) PairOne(string pin, string deviceName)
+    /// <summary>지금 페어링을 받을 수 없으면 그 까닭</summary>
+    string Refuse(DateTime now)
+    {
+        if (now < _lockedUntil) return $"PIN 이 여러 번 틀려 잠시 막았습니다. {Math.Max(1, (int)Math.Ceiling((_lockedUntil - now).TotalMinutes))}분 뒤에 하거나 PC 의 TapDeck 창에서 '새 PIN' 을 누르세요";
+        if (now > PinExpires) { NewPin(); return "PIN이 만료되었습니다. PC 화면의 새 PIN을 입력하세요"; }
+        return null;
+    }
+    /// <summary>PIN 을 보내지 않는 페어링(Secure.cs)의 첫걸음: 지금 PIN</summary>
+    public (string pin, string error) PinFor() { lock (_pinLock) { var no = Refuse(DateTime.Now); return (no == null ? Pin : null, no); } }
+    /// <summary>둘째 걸음: pin 으로 시작한 기기가 그 PIN 을 알고 있다는 증명이 맞았는지(good). 그 사이 PIN 이 바뀌었으면 틀린 것으로</summary>
+    public (bool ok, string token, string error) PairProved(string pin, bool good, string deviceName) { lock (_pinLock) return PairOne(good ? pin : "", deviceName, true); }
+
+    (bool ok, string token, string error) PairOne(string pin, string deviceName, bool secure = false)
     {
         var now = DateTime.Now;
-        if (now < _lockedUntil) return (false, null, $"PIN 이 여러 번 틀려 잠시 막았습니다. {Math.Max(1, (int)Math.Ceiling((_lockedUntil - now).TotalMinutes))}분 뒤에 하거나 PC 의 TapDeck 창에서 '새 PIN' 을 누르세요");
-        if (now > PinExpires) { NewPin(); return (false, null, "PIN이 만료되었습니다. PC 화면의 새 PIN을 입력하세요"); }
+        if (Refuse(now) is { } no) return (false, null, no);
         if (!CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(pin ?? ""), System.Text.Encoding.UTF8.GetBytes(Pin)))
         {
             if (now - _lastFail > TimeSpan.FromDays(1)) _failures = _locks = 0;
@@ -195,8 +217,8 @@ public sealed class Auth
             return (false, null, "PIN이 맞지 않습니다");
         }
         _failures = _locks = 0;
-        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        var dev = new PairedDevice { Id = Guid.NewGuid().ToString("N")[..10], Name = ConnectAlerts.Clean(deviceName), TokenHash = Hash(token), Paired = DateTime.Now, LastSeen = DateTime.Now };
+        var token = NewToken();
+        var dev = new PairedDevice { Secure = secure, LastTls = secure, Id = Guid.NewGuid().ToString("N")[..10], Name = ConnectAlerts.Clean(deviceName), TokenHash = Hash(token), Paired = DateTime.Now, LastSeen = DateTime.Now };
         lock (_cfg.Devices) _cfg.Devices.Add(dev);
         _cfg.Save();
         NewPin();   // PIN 은 한 번만 사용
@@ -205,15 +227,47 @@ public sealed class Auth
         return (true, token, null);
     }
 
-    public PairedDevice Check(string token)
+    static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    static bool Same(string a, string b) => a != null && b != null && CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(a), System.Text.Encoding.ASCII.GetBytes(b));
+
+    /// <summary>
+    /// 예전에 (암호화 없이) 페어링한 기기를 암호화로: 가진 토큰을 보내지 않고 안다는 것만 증명하면 새 토큰을 준다. 답에도 증명을 넣어 기기가 이 PC 가 맞는지 안다.
+    /// 증명에 인증서 지문이 들어 있어 가운데에서 대신 연결한 쪽은 쓸 수 없다
+    /// </summary>
+    public (string token, string proof) Upgrade(string nonce, string proof)
+    {
+        if (string.IsNullOrEmpty(nonce) || nonce.Length is < 16 or > 128 || Secure.Fp.Length == 0) return (null, null);
+        lock (_cfg.Devices)
+        {
+            foreach (var d in _cfg.Devices)
+            {
+                var key = System.Text.Encoding.ASCII.GetBytes(d.TokenHash);
+                if (d.Secure || !Secure.Same(Secure.Mac(key, "app", nonce, Secure.Fp), proof ?? "")) continue;
+                string t = NewToken(); d.NextHash = Hash(t); _cfg.Save();
+                Log.Write($"암호화 연결로 바꿈: {d.Name}");
+                return (t, Secure.Mac(key, "pc", nonce, Secure.Fp, t));
+            }
+        }
+        return (null, null);
+    }
+
+    public PairedDevice Check(string token, bool tls = false)
     {
         if (string.IsNullOrEmpty(token)) return null;
         string h = Hash(token);
         lock (_cfg.Devices)
         {
-            var d = _cfg.Devices.FirstOrDefault(x => CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(x.TokenHash), System.Text.Encoding.ASCII.GetBytes(h)));
+            var d = _cfg.Devices.FirstOrDefault(x => Same(x.TokenHash, h) && (tls || !x.Secure));
+            if (d == null && tls && _cfg.Devices.FirstOrDefault(x => Same(x.NextHash, h)) is { } up)
+            {
+                // 새 토큰을 처음 씀: 이제 예전 토큰은 버린다. 바꾸는 동안 이어져 있던 요청이 끊기지 않게 잠깐만 더 받음
+                d = up; d.OldHash = d.TokenHash; d.OldUntil = DateTime.Now.AddSeconds(30); d.TokenHash = h; d.NextHash = null; d.Secure = true; _cfg.Save();
+                Task.Run(() => Changed?.Invoke());
+            }
+            d ??= _cfg.Devices.FirstOrDefault(x => DateTime.Now < x.OldUntil && Same(x.OldHash, h));
             if (d != null)
             {
+                d.LastTls = tls;
                 if (DateTime.Now - d.LastSeen > ConnectAlerts.ReconnectGap) ConnectAlerts.Reconnected(d.Name);
                 d.LastSeen = DateTime.Now;
                 // '마지막 연결' 이 다시 켠 뒤에도 맞게 가끔 저장
@@ -237,7 +291,7 @@ public static class Log
     static readonly object L = new();
     public static readonly List<string> Recent = new();
     public static event Action<string> Line;
-    public static string FilePath => Path.Combine(HostConfig.Dir, "host.log");
+    public static string FilePath => BootAgent.LogDir is { } d ? Path.Combine(d, "host.log") : Path.Combine(HostConfig.Dir, "host.log");
     public static void Write(string s)
     {
         string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {s}";

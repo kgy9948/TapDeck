@@ -93,7 +93,8 @@ fun ConnectScreen(onConnected: () -> Unit) {
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(h.name, fontWeight = FontWeight.SemiBold)
-                            Text("${h.address}:${h.port}" + (if (SavedHost.isVpn(h.address)) " (VPN)" else "") + (status[h.id]?.let { " · $it" } ?: ""), fontSize = 12.sp, color = if (status[h.id] == "온라인") Good else TextSub)
+                            Text("${h.address}:${h.port}" + (if (SavedHost.isVpn(h.address)) " (VPN)" else "") + (status[h.id]?.let { " · $it" } ?: "") + if (h.fp.isNotEmpty()) " · 암호화됨" else "", fontSize = 12.sp, color = if (status[h.id] == "온라인") Good else TextSub)
+                            if (PcClient.changed == h.id) Text("페어링한 PC 가 맞는지 확인하지 못해 연결하지 않습니다. PC 의 TapDeck 을 다시 설치했거나 예전 버전으로 바꿨다면 아래에서 다시 페어링하세요", fontSize = 12.sp, color = Warn)
                             if (h.alts.isNotEmpty())
                                 Text("다른 주소: " + h.alts.joinToString(", ") { it + if (SavedHost.isVpn(it)) " (VPN)" else "" } + " — 안 되면 자동 전환", fontSize = 11.sp, color = TextSub)
                         }
@@ -146,7 +147,7 @@ fun ConnectScreen(onConnected: () -> Unit) {
                         try {
                             val f = PcClient.hello(addr, port)
                             // 이미 페어링한 PC (다른 주소로 찾음, 예: Tailscale) → PIN 없이 이 주소를 더해 연결
-                            if (PcClient.savedHosts().any { it.id == f.id }) {
+                            if (PcClient.changed != f.id && PcClient.savedHosts().any { it.id == f.id }) {
                                 PcClient.useAddress(f.id, addr); saved = PcClient.savedHosts()
                                 toast.show("${f.name}: 주소 $addr 추가 — 이제 자동으로 전환합니다"); onConnected()
                             } else pairing = f
@@ -179,6 +180,8 @@ fun ConnectScreen(onConnected: () -> Unit) {
                 } catch (e: Exception) { err = e.message } finally { busy = false }
             }
         }
+        var old by remember(h) { mutableStateOf(false) }
+        LaunchedEffect(h) { old = try { PcClient.hello(h.address, h.port).tls != true } catch (_: Exception) { false } }
         // PC 에 '이 기기가 연결하려고 합니다' 알림 (PIN 함께)
         LaunchedEffect(h) { PcClient.pairHello(h) }
         AlertDialog(
@@ -193,6 +196,7 @@ fun ConnectScreen(onConnected: () -> Unit) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = androidx.compose.ui.text.input.ImeAction.Go), keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { link() }),
                         textStyle = LocalTextStyle.current.copy(fontSize = 28.sp, letterSpacing = 6.sp)
                     )
+                    if (old) Text("PC 의 TapDeck 이 예전 버전이라 암호화하지 않고 연결합니다. PC 를 업데이트하면 자동으로 암호화합니다.", color = Warn, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                     err?.let { Text(it, color = Bad, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                 }
             },

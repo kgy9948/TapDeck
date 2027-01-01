@@ -32,7 +32,7 @@ public static class DevDry
     public static void Acted(System.Text.Json.Nodes.JsonNode a)
     {
         string type = (string)a["type"], key = type switch { "mic" => "mic", "app_volume" when a["mute"] != null => "app_mute:" + StateWatch.AppKey((string)a["app"]), "replay" when (string)a["op"] == "record" => "rec", "obs" when (string)a["action"] is "record" => "obs_rec", "obs" when (string)a["action"] is "stream" => "obs_stream", _ => null };
-        if (type == "volume" && a["mute"] != null) Muted = !Muted;
+        if (type == "volume") { if (a["level"] != null) Volume = (int)a["level"]; else if (a["delta"] != null) Volume = Math.Clamp(Volume + (int)a["delta"], 0, 100); if (a["mute"] != null) Muted = (string)a["mute"] switch { "on" => true, "off" => false, _ => !Muted }; }
         if (key == null) return;
         var p = key.Split(':'); bool cur = State(p[0], p.Length > 1 ? p[1] : "") ?? false;
         string mute = (string)a["mute"];

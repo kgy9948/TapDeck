@@ -10,6 +10,7 @@ public static class SafeFile
 {
     public static void Write(string path, string text)
     {
+        if (BootAgent.IsAgent) return;   // SYSTEM 으로 도는 잠금 화면 에이전트는 사용자 폴더에 쓰지 않는다 (링크로 다른 파일을 덮게 만들 수 있음)
         string tmp = path + ".tmp";
         using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
         {

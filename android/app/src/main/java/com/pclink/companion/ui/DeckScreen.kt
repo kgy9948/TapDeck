@@ -176,7 +176,8 @@ fun DeckScreen() {
                     // 내 토글 때문에 오른 rev면 다시 읽지 않음 (다시 읽으면 누르던 제스처가 끊김)
                     if (r.optInt("revFrom", -1) == DeckSource.known) DeckSource.known = r.optInt("rev", DeckSource.known)
                 }
-                if (!quiet) { toast.show(r.optString("message", "실행")); LabSpeech.say(ctx, r.optString("message")) }
+                if (!quiet) { toast.pressed(r); LabSpeech.say(ctx, r.optString("message")) }
+            } catch (_: DeckAsk.Cancelled) {
             } catch (e: Exception) { toast.show(e.message ?: "실패", true) }
             finally { if (running == id) running = null }
         }
@@ -185,14 +186,14 @@ fun DeckScreen() {
     val dialQueue = remember { Channel<Pair<JSONObject, String>>(8, BufferOverflow.DROP_OLDEST) }
     LaunchedEffect(Unit) {
         for ((b, part) in dialQueue) {
-            try { DeckSource.run(b, part) } catch (e: Exception) { toast.show(e.message ?: "실패", true) }
+            try { toast.pressed(DeckSource.run(b, part), quiet = true) } catch (e: Exception) { toast.show(e.message ?: "실패", true) }
         }
     }
     // 슬라이더: 끄는 동안 마지막 값만 보냄
     val sliderQueue = remember { Channel<Pair<JSONObject, Int>>(Channel.CONFLATED) }
     LaunchedEffect(Unit) {
         for ((b, v) in sliderQueue) {
-            try { DeckSource.run(b, "set", v) } catch (e: Exception) { toast.show(e.message ?: "실패", true) }
+            try { toast.pressed(DeckSource.run(b, "set", v), quiet = true) } catch (e: Exception) { toast.show(e.message ?: "실패", true) }
             delay(60)
         }
     }
@@ -210,8 +211,10 @@ fun DeckScreen() {
     }
 
     // 내보내기 / 가져오기 (파일)
+    var give by remember { mutableStateOf<JSONObject?>(null) }; var secrets by remember { mutableIntStateOf(0) }; var incoming by remember { mutableStateOf<JSONObject?>(null) }
+    var showLog by remember { mutableStateOf(false) }; var showFind by remember { mutableStateOf(false) }; var flash by remember { mutableStateOf<String?>(null) }; var wanted by remember { mutableStateOf<Found?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val dd = deck ?: return@rememberLauncherForActivityResult
+        val dd = give ?: deck ?: return@rememberLauncherForActivityResult
         if (uri != null) scope.launch {
             try { withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri)?.use { it.write(dd.toString(2).toByteArray()) } }; toast.show("덱을 내보냈습니다") }
             catch (e: Exception) { toast.show("내보내기 실패: ${e.message}", true) }
@@ -223,11 +226,23 @@ fun DeckScreen() {
                 val text = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } ?: error("파일을 읽지 못했습니다")
                 val n = JSONObject(text.trimStart('﻿'))
                 if ((n.optJSONArray("pages")?.length() ?: 0) == 0) error("덱 파일이 아닙니다 (pages 없음)")
-                deck = n; pageId = null; backStack.clear(); changed(); toast.show("덱을 가져왔습니다")
+                incoming = n
             } catch (e: Exception) { toast.show("가져오기 실패: ${e.message}", true) }
         }
     }
 
+    fun export() = scope.launch {
+        give = null; val dd = deck ?: return@launch
+        secrets = try { PcClient.post("/api/deck/review", dd).optInt("secrets") } catch (_: Exception) { 0 }
+        if (secrets == 0) exportLauncher.launch("TapDeck-deck.json")
+    }
+    // 찾은 버튼: 그 페이지로 가서 잠깐 테두리를 보여 준다 (다른 프리셋이면 그 덱을 읽은 다음)
+    LaunchedEffect(wanted, deck) {
+        val f = wanted ?: return@LaunchedEffect
+        if (deck?.optJSONArray("pages")?.objects()?.any { it.optString("id") == f.pageId && it.optJSONArray("buttons")?.objects()?.any { b -> b.optString("id") == f.id } == true } != true) return@LaunchedEffect
+        if (pageId != f.pageId) { cur?.let { backStack.add(it.optString("id")) }; pageId = f.pageId }; flash = f.id; wanted = null
+    }
+    LaunchedEffect(flash) { if (flash != null) { delay(2500); flash = null } }
     val big = DeckSource.expanded && !editMode
     // 슬라이더가 PC 의 지금 값(볼륨 등)을 보여 주도록 3초마다 (막 움직인 것은 잠깐 건너뜀)
     LaunchedEffect(cur?.optString("id"), v, editMode) {
@@ -270,6 +285,8 @@ fun DeckScreen() {
                 Spacer(Modifier.width(8.dp))
             }
             if (!editMode) {
+                IconButton(onClick = { showFind = true }, enabled = d != null) { Icon(Icons.Filled.Search, tr("버튼 찾기")) }
+                IconButton(onClick = { showLog = true }) { Icon(Icons.Filled.History, tr("누름 기록")) }
                 OutlinedButton(onClick = { showPresets = true }) { Icon(Icons.Filled.Devices, null); Spacer(Modifier.width(6.dp)); Text(DeckSource.label, maxLines = 1) }
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = { DeckSource.expanded = true; DeckSource.save() }) { Icon(Icons.Filled.OpenInFull, null); Spacer(Modifier.width(6.dp)); Text("크게 보기") }
@@ -316,7 +333,7 @@ fun DeckScreen() {
         key(v, cur.optString("id")) {
             DeckGrid(
                 deck = d, page = cur, editMode = editMode, running = running, modifier = Modifier.weight(1f).fillMaxWidth(),
-                sliderVals = sliderVals, dialAngles = dialAngles,
+                sliderVals = sliderVals, dialAngles = dialAngles, flash = flash,
                 onSlide = { b, f ->
                     if (needSetup(b)) return@DeckGrid
                     val id = b.optString("id"); val nv = (f * 100).roundToInt()
@@ -344,6 +361,7 @@ fun DeckScreen() {
                 },
                 onLong = { b ->
                     if (b.has("longAction")) runAction(b, b.optJSONObject("longAction"), "long")
+                    else if (isMark(b.optJSONObject("action"))) runPart(b, "long")
                     else toast.show("길게 누르기 동작이 없습니다 (편집에서 설정)")
                 },
                 onDeep = { b -> runAction(b, b.optJSONObject("deepAction"), "deep") },
@@ -412,9 +430,17 @@ fun DeckScreen() {
 
     if (showHistory && d != null) DeckHistoryDialog(d, onDismiss = { showHistory = false }) { scope.launch { load() } }
     if (showRules && d != null) DeckRulesDialog(d) { showRules = false; changed() }
+    if (secrets > 0) ExportAskDialog(secrets, { secrets = 0 }) { strip -> secrets = 0
+        scope.launch { try { if (strip) give = PcClient.post("/api/deck/safe?what=secrets", deck ?: return@launch).getJSONObject("deck"); exportLauncher.launch("TapDeck-deck.json") } catch (e: Exception) { toast.show(e.message ?: "실패", true) } } }
+    incoming?.let { n -> ImportReviewDialog(n, { incoming = null }) { got -> incoming = null; deck = got; pageId = null; backStack.clear(); changed(); toast.show("덱을 가져왔습니다") } }
+    if (showLog) PressLogDialog { showLog = false }
+    if (showFind && d != null) FindButtonDialog(d, { showFind = false }) { f ->
+        showFind = false; wanted = f
+        if (f.profile != null) { DeckSource.mode = if (f.profile.isEmpty()) "pc" else "profile"; DeckSource.profile = f.profile; DeckSource.save(); toast.show(tr("이 기기의 덱: ") + tr(DeckSource.label)) }
+    }
     if (showPresets) DeckPresetDialog(deck, onDismiss = { showPresets = false })
     if (showDeckSettings && d != null) DeckSettingsDialog(d, onDismiss = { showDeckSettings = false }, onChange = { version++ }, onSave = { showDeckSettings = false; changed() },
-        onExport = { exportLauncher.launch("TapDeck-deck.json") }, onImport = { showDeckSettings = false; importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) })
+        onExport = { export() }, onImport = { showDeckSettings = false; importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) })
     if (showPageSettings && cur != null && d != null) PageSettingsDialog(d, cur,
         onDismiss = { showPageSettings = false; changed() },
         onDelete = {
@@ -434,7 +460,7 @@ internal fun DeckGrid(
     deck: JSONObject, page: JSONObject, editMode: Boolean, running: String?, modifier: Modifier,
     sliderVals: Map<String, Int>, dialAngles: Map<String, Float>, onSlide: (JSONObject, Float) -> Unit,
     onTap: (JSONObject, Offset, Int) -> Unit, onLong: (JSONObject) -> Unit, onDeep: (JSONObject) -> Unit, onDialStep: (JSONObject, Int) -> Unit,
-    onEdit: (Int) -> Unit = {}, onAdd: (String) -> Unit = {}, onMove: (Int, Int) -> Unit = { _, _ -> }
+    onEdit: (Int) -> Unit = {}, onAdd: (String) -> Unit = {}, onMove: (Int, Int) -> Unit = { _, _ -> }, flash: String? = null
 ) {
     val buttons = page.optJSONArray("buttons")?.objects() ?: emptyList()
     val cols = deck.optInt("columns", 5).coerceIn(2, 10)
@@ -497,7 +523,7 @@ internal fun DeckGrid(
                                 .offset(x = (cell + gap) * (i % cols), y = (cell + gap) * (i / cols))
                                 .size(cell)
                                 .then(if (dragging) Modifier.zIndex(2f).graphicsLayer { translationX = dragOff.x; translationY = dragOff.y; scaleX = 1.07f; scaleY = 1.07f; alpha = 0.92f } else Modifier)
-                                .then(gestures)
+                                .then(gestures).then(if (flash != null && flash == b.optString("id")) Modifier.border(4.dp, Warn, RoundedCornerShape(radius)) else Modifier)
                         )
                     }
                 }
@@ -650,7 +676,8 @@ fun DeckTile(b: JSONObject, deckLabelSize: Int, radius: Dp, running: Boolean, ed
     }
     val id = b.optString("id")
     val on = DeckLive.isOn(b)
-    val live0 = if (b.has("stateFrom")) DeckLive.states[id] else null
+    val mark = markFrom(b)   // 타이머 · 세기: 아이콘 자리에 남은 시간이나 센 수
+    val live0 = if (b.has("stateFrom") || mark != null) DeckLive.states[id] else null
     val busy = live0?.s == "busy" || DeckLive.running[id] == true
     val bad = live0?.s == "bad"
     val piece = if (b.has("piece")) DeckLive.pieces[id] else null
@@ -663,7 +690,7 @@ fun DeckTile(b: JSONObject, deckLabelSize: Int, radius: Dp, running: Boolean, ed
     val hideLabel = b.optBoolean("hideLabel") || label.isEmpty()
     Box(
         modifier.graphicsLayer { scaleX = press; scaleY = press }.clip(shape).background(color.copy(alpha = if (running) 1f else 0.9f)).tileGloss(shape)
-            .then(if (bad && !editMode) Modifier.border(2.dp, Bad, shape) else Modifier).then(if (editMode || target) Modifier.border(if (target) 3.dp else 2.dp, if (target) Warn else Color.White.copy(alpha = 0.35f), shape) else Modifier),
+            .then(if (bad && !editMode) Modifier.border(2.dp, Bad, shape) else if (live0?.s == "done" && !editMode) Modifier.border(4.dp, Color(0xFFFFC53D), shape) else Modifier).then(if (editMode || target) Modifier.border(if (target) 3.dp else 2.dp, if (target) Warn else Color.White.copy(alpha = 0.35f), shape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         // 화면 조각: PC 창의 그 부분을 비율 그대로
@@ -678,6 +705,7 @@ fun DeckTile(b: JSONObject, deckLabelSize: Int, radius: Dp, running: Boolean, ed
         }
         BoxWithConstraints(Modifier.fillMaxSize().padding(6.dp)) {
             val live = if (kind == "button" || kind == "toggle" || kind == "folder") b.str("live") else null
+            val tileW = maxWidth.value
             val iconSize = maxWidth * (if (hideLabel) 0.52f else 0.34f) * (if (live != null) 0.62f else 1f)
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 if (kind == "dial") {
@@ -696,6 +724,10 @@ fun DeckTile(b: JSONObject, deckLabelSize: Int, radius: Dp, running: Boolean, ed
                     }
                 }
                 else if (piece != null) Spacer(Modifier.weight(1f))
+                else if (mark != null) {
+                    val s = live0?.t?.ifEmpty { null } ?: markIdle(mark); val w = tileW
+                    androidx.compose.material3.Text(s, color = textColor.copy(alpha = if (live0?.s == "off" && mark.optString("kind") == "timer") 0.7f else 1f), fontSize = with(LocalDensity.current) { (w * if (s.length > 6) 0.2f else if (s.length > 4) 0.27f else 0.34f).dp.toSp() }, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
                 else if (img != null) Image(img, null, Modifier.size(iconSize * 1.35f).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
                 else Icon(DeckIcons[iconKey] ?: Icons.Filled.Bolt, null, tint = textColor, modifier = Modifier.size(iconSize))
                 if (live != null)
@@ -720,7 +752,7 @@ fun DeckTile(b: JSONObject, deckLabelSize: Int, radius: Dp, running: Boolean, ed
             if (!editMode) {
                 if (busy) CircularProgressIndicator(Modifier.align(Alignment.BottomEnd).padding(2.dp).size(maxWidth * 0.17f), color = textColor, strokeWidth = 2.5.dp, trackColor = textColor.copy(alpha = 0.25f))
                 else if (bad) Box(Modifier.align(Alignment.BottomEnd).size((maxWidth * 0.2f).coerceIn(16.dp, 26.dp)).background(Bad, CircleShape).border(1.5.dp, Color.White, CircleShape), contentAlignment = Alignment.Center) { androidx.compose.material3.Text("!", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, lineHeight = 13.sp) }
-                else if (live0?.s == "none" && kind != "toggle") androidx.compose.material3.Text("?", color = textColor.copy(alpha = 0.55f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 4.dp))
+                else if (live0?.s == "none" && kind != "toggle" && mark == null) androidx.compose.material3.Text("?", color = textColor.copy(alpha = 0.55f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 4.dp))
                 DeckLive.pieceErr[id]?.takeIf { b.has("piece") }?.let { Text(it, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, textAlign = TextAlign.Center, maxLines = 3, modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(5.dp)) }
                 if (Tilt.held?.optString("id") == id) androidx.compose.material3.Text("⟷ " + Tilt.text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp))
                 if (PressSplit.heldId == id && id.isNotEmpty() && PressSplit.heldLevel > 0) Text(if (PressSplit.heldLevel == 2) "떼면: 더 길게" else "떼면: 길게", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp))

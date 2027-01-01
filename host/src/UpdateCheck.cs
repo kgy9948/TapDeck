@@ -25,6 +25,8 @@ namespace PcLink
         public sealed class Release
         {
             public Version Ver; public string Tag = "", Url = RepoUrl + "/releases", Notes = "", SetupUrl, SetupName, Error;
+            /// <summary>설치 파일의 SHA-256 (소문자, 릴리스 정보에 없으면 null)</summary>
+            public string SetupSha;
             public bool Newer => Ver != null && Ver > Current;
         }
 
@@ -115,11 +117,8 @@ namespace PcLink
                 r.Ver = ParseTag(r.Tag);
                 string html = Str(j, "html_url"); if (html.Length > 0 && html.Contains("/releases/")) r.Url = html;
                 r.Notes = Str(j, "body");
-                foreach (Match m in Regex.Matches(j, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
-                {
-                    string u = m.Groups[1].Value, name = Uri.UnescapeDataString(u.Substring(u.LastIndexOf('/') + 1));
-                    if (name.StartsWith(App + "-", StringComparison.OrdinalIgnoreCase) && name.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase)) { r.SetupUrl = u; r.SetupName = name; }
-                }
+                foreach (var (u, sha) in Assets(j))
+                    if (Setup(u) is { } name) { r.SetupUrl = u; r.SetupName = name; r.SetupSha = sha; }
                 if (r.Ver == null) r.Error = "릴리스 태그에서 버전을 읽지 못했습니다: " + r.Tag;
             }
             catch (WebException ex) when (ex.Response is HttpWebResponse hr && hr.StatusCode == HttpStatusCode.NotFound)
@@ -136,12 +135,57 @@ namespace PcLink
             return r;
         });
 
-        /// <summary>설치 프로그램을 %TEMP%\&lt;앱&gt;-update 에 받는다 (진행률 0~100)</summary>
+        /// <summary>릴리스 JSON 의 파일들: 주소 · SHA-256 (없으면 null)</summary>
+        static IEnumerable<(string url, string sha)> Assets(string j)
+        {
+            System.Text.Json.Nodes.JsonArray l = null; try { l = System.Text.Json.Nodes.JsonNode.Parse(j)?["assets"] as System.Text.Json.Nodes.JsonArray; } catch (System.Text.Json.JsonException) { }
+            foreach (var a in l ?? new()) if ((string)a?["browser_download_url"] is { } u) { var m = Regex.Match((string)a["digest"] ?? "", "^sha256:([0-9a-fA-F]{64})$"); yield return (u, m.Success ? m.Groups[1].Value.ToLowerInvariant() : null); }
+        }
+        /// <summary>이 앱을 낸 계정의 릴리스에 있는 설치 파일이면 그 이름, 아니면 null (저장소 이름은 바뀔 수 있어 계정까지만 봄)</summary>
+        public static string Setup(string url)
+        {
+            var m = Regex.Match(url ?? "", "^https://github\\.com/" + Regex.Escape(Repo.Split('/')[0]) + @"/[\w.-]+/releases/download/[\w.-]+/(" + App + @"-[\d.]+-Setup\.exe)$", RegexOptions.IgnoreCase);
+            return m.Success && !url.Contains("..") ? m.Groups[1].Value : null;
+        }
+        /// <summary>릴리스 정보에 확인 값이 없을 때: GitHub 에 그 태그를 묻고, 안 되면 사이트 목록에서 같은 주소를 찾는다</summary>
+        static string FindSha(string tag, string url)
+        {
+            string Get(string u) { using var resp = (HttpWebResponse)Req(u).GetResponse(); using var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8); return sr.ReadToEnd(); }
+            string In(string j) => Assets(j).Where(a => a.sha != null && a.url.Equals(url, StringComparison.OrdinalIgnoreCase)).Select(a => a.sha).FirstOrDefault();
+            try { if (In(Get("https://api.github.com/repos/" + Repo + "/releases/tags/" + Uri.EscapeDataString(tag))) is { } d) return d; } catch (Exception ex) { Log.Write("확인 값을 읽지 못함 (GitHub): " + ex.Message); }
+            try { return (System.Text.Json.Nodes.JsonNode.Parse(Get("https://kgy9948.github.io/releases.json"))?["repos"]?[Repo.Substring(Repo.IndexOf('/') + 1)] as System.Text.Json.Nodes.JsonArray)?.Select(x => In(x.ToJsonString())).FirstOrDefault(d => d != null); }
+            catch (Exception ex) { Log.Write("확인 값을 읽지 못함 (사이트): " + ex.Message); return null; }
+        }
+        static FileStream _hold;
+        /// <summary>받은 파일이 릴리스의 것과 같은지 보고, 설치할 때까지 아무도 바꾸지 못하게 붙잡아 둔다</summary>
+        public static void Hold(string path, string sha)
+        {
+            _hold?.Dispose(); _hold = null;
+            var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            string got = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(s)).ToLowerInvariant();
+            if (sha == null || got != sha) { s.Dispose(); try { File.Delete(path); } catch { } throw new IOException(I18n.T("받은 파일이 릴리스의 것과 달라 지웠습니다. 잠시 뒤 다시 해 보세요.")); }
+            _hold = s;
+        }
+        /// <summary>받을 새 폴더. 관리자 권한으로 돌고 있으면 관리자만 쓸 수 있는 곳 (다른 프로그램이 파일을 끼워 넣지 못하게)</summary>
+        static string NewFolder()
+        {
+            foreach (var old in new[] { Path.Combine(Path.GetTempPath(), App + "-update") }) try { if (Directory.Exists(old)) Directory.Delete(old, true); } catch { }
+            string name = App + "-update-" + Guid.NewGuid().ToString("N")[..12];
+            try { foreach (var d in Directory.GetDirectories(Path.GetTempPath(), App + "-update-*")) if (DateTime.UtcNow - Directory.GetCreationTimeUtc(d) > TimeSpan.FromDays(1)) Directory.Delete(d, true); } catch { }
+            if (!Environment.IsPrivilegedProcess) return Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), name)).FullName;
+            var s = new System.Security.AccessControl.DirectorySecurity(); s.SetAccessRuleProtection(true, false);
+            foreach (var id in new[] { System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, System.Security.Principal.WellKnownSidType.LocalSystemSid })
+                s.AddAccessRule(new(new System.Security.Principal.SecurityIdentifier(id, null), System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            var made = new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), name)); System.IO.FileSystemAclExtensions.Create(made, s); return made.FullName;
+        }
+
+        /// <summary>설치 프로그램을 새 폴더에 받는다 (진행률 0~100). 릴리스에 적힌 SHA-256 과 같을 때만 돌려준다</summary>
         public static Task<string> Download(Release r, Action<int> progress, CancellationToken ct) => Task.Run(() =>
         {
             if (r?.SetupUrl == null) throw new InvalidOperationException("이 릴리스에는 설치 프로그램이 없습니다");
-            string dir = Path.Combine(Path.GetTempPath(), App + "-update");
-            Directory.CreateDirectory(dir);
+            string sha = Setup(r.SetupUrl) == null ? null : r.SetupSha ?? FindSha(r.Tag, r.SetupUrl);
+            if (sha == null) throw new IOException(I18n.T("이 릴리스에는 파일이 진짜인지 확인할 값이 없어 설치하지 않습니다. 잠시 뒤 다시 해 보세요."));
+            string dir = NewFolder();
             string path = Path.Combine(dir, r.SetupName), part = path + ".part";
             var req = Req(r.SetupUrl); req.Accept = "application/octet-stream";
             using (var resp = (HttpWebResponse)req.GetResponse())
@@ -160,6 +204,7 @@ namespace PcLink
             }
             if (File.Exists(path)) File.Delete(path);
             File.Move(part, path);
+            Hold(path, sha);
             return path;
         });
 

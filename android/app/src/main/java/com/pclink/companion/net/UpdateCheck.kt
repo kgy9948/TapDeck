@@ -28,7 +28,7 @@ object UpdateCheck {
     const val REPO_URL = "https://github.com/$REPO"
 
     data class Release(val tag: String = "", val version: List<Int>? = null, val url: String = "$REPO_URL/releases",
-                       val apkUrl: String? = null, val apkSize: Long = 0, val notes: String = "", val error: String? = null) {
+                       val apkUrl: String? = null, val apkSize: Long = 0, val apkSha: String? = null, val notes: String = "", val error: String? = null) {
         fun newerThan(current: String): Boolean {
             val v = version ?: return false
             val c = parse(current) ?: return true
@@ -37,6 +37,11 @@ object UpdateCheck {
         }
         val versionText: String get() = version?.joinToString(".") ?: tag
     }
+
+    /** 릴리스에 적힌 파일의 SHA-256 (없으면 null) */
+    private fun digest(a: JSONObject): String? = Regex("^sha256:([0-9a-fA-F]{64})$").find(a.optString("digest"))?.groupValues?.get(1)?.lowercase()
+    /** 이 앱을 낸 계정의 릴리스에 있는 파일인지 (저장소 이름은 바뀔 수 있어 계정까지만 봄) */
+    fun ours(url: String) = Regex("""^https://github\.com/kgy9948/[\w.-]+/releases/download/[\w.-]+/[\w.-]+\.apk$""", RegexOption.IGNORE_CASE).matches(url) && !url.contains("..")
 
     fun parse(s: String?): List<Int>? {
         val m = Regex("""(\d+)\.(\d+)(?:\.(\d+))?""").find(s ?: "") ?: return null
@@ -87,7 +92,7 @@ object UpdateCheck {
                 if (!r.isSuccessful) return@use Release(error = "HTTP ${r.code}")
                 val j = JSONObject(r.body?.string() ?: "{}")
                 val tag = j.optString("tag_name")
-                var apk: String? = null; var size = 0L
+                var apk: String? = null; var size = 0L; var sha: String? = null
                 val assets = j.optJSONArray("assets")
                 // 폰 · 태블릿 APK 만: 'TapDeck-<버전>.apk' 를 고르고, 시계용(Wear) 같은 다른 APK 는 건너뜀
                 // (1.0.1: 마지막 .apk 를 고르다 DeckNow-Wear 를 폰 · 태블릿에 깔았음 → 시계 앱은 이제 zip 으로 올림)
@@ -95,12 +100,12 @@ object UpdateCheck {
                 var fallback: JSONObject? = null
                 if (assets != null) for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i); val n = a.optString("name")
-                    if (phoneApk.matches(n)) { apk = a.optString("browser_download_url"); size = a.optLong("size"); break }
+                    if (phoneApk.matches(n)) { apk = a.optString("browser_download_url"); size = a.optLong("size"); sha = digest(a); break }
                     if (fallback == null && n.endsWith(".apk", true) && !n.contains("wear", true) && !n.contains("watch", true)) fallback = a
                 }
-                if (apk == null && fallback != null) { apk = fallback.optString("browser_download_url"); size = fallback.optLong("size") }
+                if (apk == null && fallback != null) { apk = fallback.optString("browser_download_url"); size = fallback.optLong("size"); sha = digest(fallback) }
                 val v = parse(tag)
-                Release(tag = tag, version = v, url = j.optString("html_url").ifEmpty { "$REPO_URL/releases" }, apkUrl = apk, apkSize = size,
+                Release(tag = tag, version = v, url = j.optString("html_url").ifEmpty { "$REPO_URL/releases" }, apkUrl = apk, apkSize = size, apkSha = sha,
                         notes = j.optString("body"), error = if (v == null) "릴리스 태그에서 버전을 읽지 못했습니다: $tag" else null)
             }
         } catch (e: Exception) { Release(error = e.message ?: e.javaClass.simpleName) }
@@ -125,6 +130,7 @@ object UpdateCheck {
     suspend fun downloadAndInstall(ctx: Context, r: Release) {
         val url = r.apkUrl ?: run { status = "이 릴리스에는 안드로이드 앱(APK)이 없습니다"; return }
         if (progress >= 0) return
+        if (r.apkSha == null || !ours(url)) { status = "이 릴리스에는 파일이 진짜인지 확인할 값이 없어 설치하지 않습니다. 잠시 뒤 다시 해 보세요"; return }
         // 이 앱이 설치 화면을 열 수 있는지 먼저 (Android 8+: '알 수 없는 앱 설치' 허용)
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             status = "설치하려면 '이 소스에서 가져온 앱 설치 허용' 을 켜고 돌아와 다시 누르세요"
@@ -145,18 +151,19 @@ object UpdateCheck {
                     if (!resp.isSuccessful) throw java.io.IOException("HTTP ${resp.code}")
                     val body = resp.body ?: throw java.io.IOException("빈 응답")
                     val total = body.contentLength().takeIf { it > 0 } ?: r.apkSize
-                    var done = 0L; var lastP = -1
+                    var done = 0L; var lastP = -1; val sum = java.security.MessageDigest.getInstance("SHA-256")
                     body.byteStream().use { inp ->
                         part.outputStream().use { out ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {
                                 val n = inp.read(buf); if (n < 0) break
-                                out.write(buf, 0, n); done += n
+                                out.write(buf, 0, n); sum.update(buf, 0, n); done += n
                                 if (total > 0) { val pc = (done * 100 / total).toInt(); if (pc != lastP) { lastP = pc; withContext(Dispatchers.Main) { progress = pc } } }
                             }
                         }
                     }
                     if (total > 0 && done != total) throw java.io.IOException("받은 크기가 맞지 않습니다 ($done / $total)")
+                    if (Secure.hex(sum.digest()) != r.apkSha) { part.delete(); throw java.io.IOException("받은 파일이 릴리스의 것과 달라 지웠습니다") }
                 }
                 f.delete(); if (!part.renameTo(f)) throw java.io.IOException("파일을 저장하지 못했습니다")
                 f

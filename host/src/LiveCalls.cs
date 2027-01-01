@@ -11,6 +11,8 @@ public static class LiveCalls
     public static void Add(HttpContext c, string deviceId) => _now[c] = deviceId;
     public static void Remove(HttpContext c) => _now.TryRemove(c, out _);
     public static void Drop(string deviceId) { foreach (var (c, id) in _now) if (id == deviceId) Abort(c); }
+    /// <summary>암호화하지 않은 연결 ('암호화한 연결만 받기' 를 켰을 때)</summary>
+    public static void DropPlain() { foreach (var (c, _) in _now) if (!Secure.IsTls(c)) Abort(c); }
     /// <summary>꺼진 기능의 오래 붙어 있는 연결</summary>
     public static void DropBlocked() { foreach (var (c, _) in _now) if (c.WebSockets.IsWebSocketRequest && Features.Blocked(c.Request.Path.Value ?? "", c.Request.Method) != null) Abort(c); }
     static void Abort(HttpContext c) { try { c.Abort(); } catch { } }

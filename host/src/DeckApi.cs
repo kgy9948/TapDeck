@@ -11,7 +11,9 @@ namespace PcLink;
 /// </summary>
 static class DeckApi
 {
-    static string By(HttpContext c) { string d = ((string)c.Request.Query["device"] ?? "").Trim(); return d.Length > 60 ? d[..60] : d.Length > 0 ? d : (c.Items["device"] as PairedDevice)?.Name ?? ""; }
+    public static string By(HttpContext c) { string d = ((string)c.Request.Query["device"] ?? "").Trim(); return d.Length > 60 ? d[..60] : d.Length > 0 ? d : (c.Items["device"] as PairedDevice)?.Name ?? ""; }
+    /// <summary>버튼을 누르며 보낸 값 { asks:{ 이름: 값 } } (예전 앱은 본문이 비어 있음)</summary>
+    public static async Task<JsonObject> Values(HttpContext c) { if (c.Request.ContentLength is null or 0) return null; try { return (await Body(c))?["asks"] as JsonObject; } catch (System.Text.Json.JsonException) { return null; } }
     static Task<JsonNode> Body(HttpContext c) => JsonNode.ParseAsync(c.Request.Body);
     static object Changes(List<DeckDiff.Change> l) => l.Select(x => new { key = x.Key, what = x.What, page = x.Page, label = x.Label, detail = x.Detail });
 
@@ -30,10 +32,21 @@ static class DeckApi
         });
         app.MapPost("/api/deck/stopflows", () => { FlowRuns.StopAll(); return Results.Json(new { ok = true }); });
 
+        // ── 누름 기록 · 방금 누른 것 되돌리기 ──
+        app.MapGet("/api/deck/presses", () => Results.Json(PressLog.View()));
+        app.MapPost("/api/deck/presses/clear", () => { PressLog.Clear(); return Results.Json(new { ok = true }); });
+        app.MapPost("/api/deck/presses/{n:int}/undo", async (int n) => { string m = await PressLog.Undo(n); return Results.Json(new { ok = true, message = m, rev = Program.Deck.Rev }); });
+
+        // ── 덱 파일: 무엇을 하는 덱인지 · 위험한 동작 빼기 · 비밀 빼기 · 버튼 찾기 ──
+        app.MapPost("/api/deck/review", async (HttpContext c) => { var d = DeckCheck.Clean(await Body(c)); return Results.Json(new { items = DeckReview.Look(d), secrets = DeckReview.Strip(d.DeepClone()).Count, buttons = DeckReview.Buttons(d).Count() }); });
+        app.MapPost("/api/deck/safe", async (HttpContext c, string what) => { var d = DeckCheck.Clean(await Body(c)); var l = what == "secrets" ? DeckReview.Strip(d) : DeckReview.Defuse(d); return Results.Json(new { deck = d, removed = l.Count }); });
+        app.MapGet("/api/deck/find", (string q) => Results.Json(new { items = DeckReview.Find(q) }));
+
         // ── 흐름을 한 단계씩 시험 ──
         app.MapPost("/api/action/flow", async (HttpContext c) =>
         {
-            var steps = (await Body(c))?["steps"] as JsonArray ?? throw new ArgumentException("단계가 없습니다");
+            var n = await Body(c); var steps = n?["steps"] as JsonArray ?? throw new ArgumentException("단계가 없습니다");
+            steps = Fill.Apply(new JsonObject { ["type"] = "macro", ["steps"] = steps.DeepClone() }, n["asks"] as JsonObject, c.Request.Query["ask"] == "1")["steps"].AsArray();
             return Results.Json(FlowRuns.Test(steps, (a, ct) => Program.Deck.Run(a, 0, ct)).View());
         });
         app.MapGet("/api/action/flow/{id}", (string id) => Results.Json(FlowRuns.Get(id).View()));

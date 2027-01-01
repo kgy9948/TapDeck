@@ -116,7 +116,7 @@ private fun Panel() {
         while (true) { cur?.optJSONArray("buttons")?.objects()?.filter { it.kind() == "slider" }?.forEach { b -> try { DeckSource.sliderValue(b)?.let { vals[b.optString("id")] = it } } catch (_: Exception) {} }; delay(ResLimit.poll(4000)) }
     }
     val slides = remember { Channel<Pair<JSONObject, Int>>(Channel.CONFLATED) }; val steps = remember { Channel<Pair<JSONObject, String>>(8, BufferOverflow.DROP_OLDEST) }
-    LaunchedEffect(Unit) { for ((b, v) in slides) { try { DeckSource.run(b, "set", v) } catch (e: Exception) { toast.show(e.message ?: "실패", true) }; delay(60) } }
+    LaunchedEffect(Unit) { for ((b, v) in slides) { try { toast.pressed(DeckSource.run(b, "set", v), quiet = true) } catch (e: Exception) { toast.show(e.message ?: "실패", true) }; delay(60) } }
     LaunchedEffect(Unit) { for ((b, p) in steps) try { DeckSource.run(b, p) } catch (e: Exception) { toast.show(e.message ?: "실패", true) } }
     fun run(b: JSONObject, a: JSONObject?, part: String?, at: Offset? = null) {
         if (a?.optString("type") == "page") { go(a.str("page")); return }
@@ -126,7 +126,8 @@ private fun Panel() {
             try {
                 val r = DeckSource.run(b, part, at = at); DeckLive.rev()
                 if (r.has("state") && !r.isNull("state")) { b.put("state", r.optBoolean("state")); rev++; if (DeckSource.isLocal) d?.let { DeckSource.saveDeck(it) } }
-                toast.show(r.optString("message", "실행"))
+                toast.pressed(r)
+            } catch (_: DeckAsk.Cancelled) {
             } catch (e: Exception) { toast.show(e.message ?: "실패", true) } finally { running = null }
         }
     }
@@ -155,7 +156,7 @@ private fun Panel() {
                                     else run(b, b.optJSONObject("action"), null, if (b.has("piece")) DeckLive.inPiece(b.optString("id"), at) else null)
                             }
                         },
-                        onLong = { b -> if (b.has("longAction")) run(b, b.optJSONObject("longAction"), "long") }, onDeep = { b -> run(b, b.optJSONObject("deepAction"), "deep") },
+                        onLong = { b -> if (b.has("longAction")) run(b, b.optJSONObject("longAction"), "long") else if (isMark(b.optJSONObject("action"))) run(b, b.optJSONObject("action"), "long") }, onDeep = { b -> run(b, b.optJSONObject("deepAction"), "deep") },
                         onDialStep = { b, dir -> val p = if (dir < 0) "left" else "right"; if (b.has(p)) { angles[b.optString("id")] = (angles[b.optString("id")] ?: 0f) + dir * 24; steps.trySend(b to p) } })
                 }
             }

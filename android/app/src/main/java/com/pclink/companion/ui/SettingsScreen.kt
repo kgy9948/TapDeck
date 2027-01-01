@@ -242,6 +242,13 @@ fun SettingsScreen() {
                 }
                 Switch(DrawerPrefs.on, { DrawerPrefs.on = it; DrawerPrefs.save() })
             }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("누른 뒤 되돌리기 보이기", color = TextMain, fontWeight = FontWeight.Medium)
+                    Text("볼륨 · 마이크 · 출력 장치 · 타이머처럼 되돌릴 수 있는 버튼을 누르면 잠깐 [되돌리기] 가 나옵니다. PC 1.10 부터 됩니다.", color = TextSub, fontSize = 12.sp)
+                }
+                Switch(DeckPrefs.undo, { DeckPrefs.undo = it; DeckPrefs.save() })
+            }
             Text("메뉴 맨 위(PC 이름)를 눌러도 바로 바꿀 수 있습니다.", color = TextSub, fontSize = 13.sp)
             Spacer(Modifier.height(10.dp))
             OptionRow("표시 방식") {

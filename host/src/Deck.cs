@@ -13,6 +13,7 @@ namespace PcLink;
 /// 페이지: id, name, hidden(폴더 전용), apps["chrome.exe"](앞 창이 이 프로그램이면 자동 전환), background
 /// 버튼: id, label, icon, image(data URL), color, textColor, labelSize, hideLabel, kind(button|toggle|dial|slider|folder|empty),
 ///       action, longAction, doubleAction, tripleAction, offAction·onLabel·onIcon·onColor·state(toggle), left·right·press(dial),
+///       (timer · count: Marks.cs — 타이머 · 스톱워치 · 세기, 동작의 vars: Fill.cs — 누를 때 값 넣기)
 ///       slider{target: volume|app|mic|steps, app, vertical} + left·right(steps), page(folder)
 /// 덱: tapMs(두 번·세 번 누르기 간격), longMs(길게 누르기 시간), rules · rulesOn(상황 덱 — DeckRules.cs)
 /// 버튼: stateFrom(실제 상태 — StateWatch.cs · onLabel·onIcon·onColor 는 켜졌을 때 모양), piece(화면 조각 — DeckPiece.cs)
@@ -120,9 +121,9 @@ public sealed class Deck
     /// 버튼 실행. part: main(기본) · long(길게) · left/right/press(다이얼).
     /// toggle 버튼은 켜짐/꺼짐 상태를 PC에 저장하고 켤 때 action, 끌 때 offAction 을 실행한다.
     /// </summary>
-    public async Task<(string message, bool? state, int revFrom, int rev)> RunButton(string id, string part, int? value = null, double? fx = null, double? fy = null)
+    public async Task<(string message, bool? state, int revFrom, int rev, PressLog.Press press)> RunButton(string id, string part, int? value = null, double? fx = null, double? fy = null, JsonObject values = null, bool canAsk = false)
     {
-        JsonNode action; string kind; bool on;
+        JsonNode action; string kind, label; bool on;
         // 상태 그림이 있는 켜기/끄기: 저장해 둔 상태가 아니라 실제 상태를 보고 켤지 끌지 정한다
         bool? real = null; JsonNode look;
         lock (_lock) { var b = FindLive(id); look = (string)b?["kind"] == "toggle" && (part ?? "main") == "main" ? b["stateFrom"]?.DeepClone() : null; }
@@ -134,7 +135,7 @@ public sealed class Deck
             on = real ?? (bool?)b["state"] ?? false;
             action = (part ?? "main") switch
             {
-                "long" => b["longAction"],
+                "long" => b["longAction"] ?? Marks.Reset(b["action"]),
                 "double" => b["doubleAction"],
                 "triple" => b["tripleAction"],
                 "set" => SliderAction(b, value ?? 0),
@@ -143,7 +144,7 @@ public sealed class Deck
                 "press" => b["press"] ?? b["action"],
                 _ => kind == "toggle" && on ? (b["offAction"] ?? b["action"]) : b["action"]
             };
-            action = action?.DeepClone();
+            action = action?.DeepClone(); label = (on && kind == "toggle" ? (string)b["onLabel"] : null) ?? (string)b["label"] ?? "";
             if ((string)action?["type"] == "piece" && b["piece"] != null) { action["piece"] = b["piece"].DeepClone(); action["fx"] = fx ?? 0.5; action["fy"] = fy ?? 0.5; }
         }
         if (action == null)
@@ -151,18 +152,28 @@ public sealed class Deck
             string what = (part ?? "main") switch { "long" => "길게 누르기", "double" => "두 번 누르기", "triple" => "세 번 누르기", "left" => "왼쪽", "right" => "오른쪽", "press" => "가운데 누르기", "set" => "슬라이더 대상", _ => "누르기" };
             throw new ArgumentException($"'{what}' 동작이 설정되지 않았습니다. 편집에서 먼저 설정하세요");
         }
-        string msg = await Press(Key(id) + ((part ?? "main") == "main" ? "" : "/" + part), action);
+        var (msg, press) = await PressKept(Key(id) + ((part ?? "main") == "main" ? "" : "/" + part), action, values, canAsk, label);
         if (kind == "toggle" && (part ?? "main") == "main")
         {
             int from, to;
             lock (_lock) { from = Rev; var b = FindLive(id); if (b != null) { b["state"] = !on; Save(); } to = Rev; }
-            return (msg, !on, from, to);   // 태블릿이 자기 변경 때문에 덱을 다시 읽지 않도록
+            PressLog.Also(press, "state:" + Key(id), () => { lock (_lock) { var b = FindLive(id); if (b != null) { b["state"] = on; Save(); } } return Task.CompletedTask; });
+            return (msg, !on, from, to, press);   // 태블릿이 자기 변경 때문에 덱을 다시 읽지 않도록
         }
-        return (msg, null, Rev, Rev);
+        return (msg, null, Rev, Rev, press);
     }
 
     /// <summary>버튼을 눌러 실행: 흐름이면 뒤에서 이어지고 다시 누르면 멈춘다 (key = 어느 버튼인지)</summary>
-    public async Task<string> Press(string key, JsonNode action)
+    public async Task<string> Press(string key, JsonNode action, JsonObject values = null, bool canAsk = true) => (await PressKept(key, action, values, canAsk)).message;
+    static readonly AsyncLocal<string> _key = new();
+    public async Task<(string message, PressLog.Press press)> PressKept(string key, JsonNode action, JsonObject values = null, bool canAsk = true, string label = null)
+    {
+        // 돌고 있는 흐름을 멈추려고 다시 누른 것이면 값을 묻지 않는다
+        if (!(FlowRun.IsFlow(action) && FlowRuns.Running(key))) action = Fill.Apply(action, values, canAsk);
+        _key.Value = key;
+        return await PressLog.Track(key, label, action, () => Press0(key, action));
+    }
+    async Task<string> Press0(string key, JsonNode action)
     {
         try
         {
@@ -269,7 +280,14 @@ public sealed class Deck
         if (BootAgent.IsAgent && type is ("launch" or "launch_multi" or "url" or "command" or "now" or "open_folder" or "http" or "window")) throw new UnauthorizedAccessException("로그인하기 전에는 프로그램을 켜거나 명령을 실행할 수 없습니다. 로그인한 뒤 다시 누르세요");
         if (depth == 0 && type != "command" && FlowRun.IsFlow(action)) return await FlowRuns.Press(null, action, (a, ct) => Run(a, 0, ct));
         if (type == "hotkey") Input.Parse((string)action["keys"]); else if (type == "key") Input.Known((string)action["key"]);
-        if (type is not ("macro" or "page" or "delay") && DevDry.Skip("action " + action.ToJsonString())) { DevDry.Acted(action); return "dry: " + type; }
+        if (Marks.Is(action)) { var b0 = await PressLog.Before(action, _key.Value); string said = Marks.Run(action, _key.Value); PressLog.Done(b0); return said; }
+        var back = type is "macro" ? null : await PressLog.Before(action, _key.Value);
+        string done = await Run1(action, type, depth, stop); PressLog.Done(back); return done;
+    }
+
+    async Task<string> Run1(JsonNode action, string type, int depth, CancellationToken stop)
+    {
+        if (type is not ("macro" or "page" or "delay") && DevDry.Skip("action " + action.ToJsonString())) { DevDry.Acted(action); return type == "volume" ? "볼륨 " + DevDry.Volume : "dry: " + type; }
         switch (type)
         {
             case "hotkey": Input.Combo((string)action["keys"]); return "단축키 " + action["keys"];

@@ -79,6 +79,9 @@ public sealed class DeckEditor : ThemedForm
         top.Controls.AddRange(new Control[] { Lbl("열"), _cols, Lbl("행 (0=스크롤)"), _rows, Lbl("글자 크기"), _labelSize, Lbl("간격"), _gap, Lbl("모서리"), _radius, _bgBtn, _auto,
             Lbl("두·세 번 간격 ms"), _tapMs, Lbl("길게 ms"), _longMs, Lbl("다이얼 한 칸 °"), _dialDeg });
         var rulesBtn = Btn("상황 덱…"); top.Controls.Add(rulesBtn);
+        // 버튼 찾기: Enter 로 다음 것, 없으면 다른 프리셋에 있는지 알려 줌
+        var find = DeckTools.Box("", "버튼 찾기 (Ctrl+F)", 170); find.Margin = new Padding(10, 6, 3, 3); find.AccessibleName = I18n.T("버튼 찾기"); top.Controls.Add(find); _find = find;
+        find.TextChanged += (s, e) => FindNext(true); find.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { FindNext(false); e.SuppressKeyPress = true; } };
         rulesBtn.Click += (s, e) => { if (DeckTools.EditRules(this, _doc)) Dirty(); };
         foreach (var n in new[] { _cols, _rows, _labelSize, _gap, _radius, _tapMs, _longMs, _dialDeg }) n.ValueChanged += (s, e) => { if (_loading) return; ApplyDeckSettings(); };
         FillProfiles();
@@ -172,7 +175,7 @@ public sealed class DeckEditor : ThemedForm
         bTest.Click += async (s, e) =>
         {
             var a = SelButton?["action"]; if (a == null) return;
-            try { _status.Text = await Program.Deck.Press("editor|" + SelButton["id"], WithPiece(SelButton)); } catch (Exception ex) { _status.Text = "실패: " + ex.Message; }
+            try { _status.Text = await DeckForms.Press(this, "editor|" + SelButton["id"], WithPiece(SelButton)) ?? ""; } catch (Exception ex) { _status.Text = "실패: " + ex.Message; }
         };
         save.Click += (s, e) => Save();
         undo.Click += (s, e) => Undo(false); redo.Click += (s, e) => Undo(true);
@@ -183,7 +186,14 @@ public sealed class DeckEditor : ThemedForm
             string name = _deck.Profile.Length > 0 ? "TapDeck-" + _deck.Profile : "TapDeck-deck";
             using var d = new SaveFileDialog { Filter = "덱 파일 (*.json)|*.json", FileName = name + ".json" };
             if (d.ShowDialog(this) != DialogResult.OK) return;
-            try { File.WriteAllText(d.FileName, Pretty(_doc)); _status.Text = I18n.T("내보냄: ") + Path.GetFileName(d.FileName); }
+            // 남에게 줄 수도 있는 파일: 토큰 · 암호로 보이는 값을 뺄지 묻는다
+            var give = _doc.DeepClone(); var hidden = DeckReview.Strip(give);
+            if (hidden.Count > 0)
+            {
+                var r = I18n.Box(this, string.Format(I18n.T("이 덱에는 토큰이나 암호로 보이는 값이 {0}개 있습니다 ({1}).\n\n빼고 내보낼까요? 내가 백업하려는 것이면 '아니요' 를 누르세요."), hidden.Count, string.Join(", ", hidden.Distinct().Take(6))), "덱 편집", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (r == DialogResult.Cancel) return; if (r == DialogResult.No) give = _doc;
+            }
+            try { File.WriteAllText(d.FileName, Pretty(give)); _status.Text = I18n.T("내보냄: ") + Path.GetFileName(d.FileName); }
             catch (Exception ex) { _status.Text = "내보내지 못함"; I18n.Box(this, "내보내기 실패: " + ex.Message); }
         };
         imp.Click += (s, e) =>
@@ -193,7 +203,8 @@ public sealed class DeckEditor : ThemedForm
             try
             {
                 JsonNode n0; try { n0 = JsonNode.Parse(File.ReadAllText(d.FileName).TrimStart('\uFEFF')); } catch (JsonException) { throw new InvalidDataException("덱 파일이 아니거나 깨져 있습니다"); }
-                _doc = DeckCheck.Clean(n0); _page = 0; _sel = -1; Dirty(); Reload(); _status.Text = "가져옴 (저장을 눌러야 적용)";
+                var got = DeckForms.Review(this, DeckCheck.Clean(n0)); if (got == null) return;
+                _doc = got; _page = 0; _sel = -1; Dirty(); Reload(); _status.Text = "가져옴 (저장을 눌러야 적용)";
             }
             catch (Exception ex) { I18n.Box(this, "가져오기 실패: " + ex.Message); }
         };
@@ -201,11 +212,28 @@ public sealed class DeckEditor : ThemedForm
         Controls.Add(_grid); Controls.Add(right); Controls.Add(left); Controls.Add(bottom); Controls.Add(top);
         KeyPreview = true;
         KeyDown += (s, e) => { if (e.Control && e.KeyCode == Keys.S) { Save(); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.F) { _find.Focus(); _find.SelectAll(); e.Handled = e.SuppressKeyPress = true; }
             else if (e.Control && e.KeyCode is Keys.Z or Keys.Y && e.Control && ActiveControl is not TextBoxBase) { Undo(e.KeyCode == Keys.Y || e.Shift); e.Handled = true; } };
         var (draft, _) = SafeFile.Read(DraftPath, s => JsonNode.Parse(s) as JsonObject is { } o && o["deck"]?["pages"] is JsonArray ? o : null);
         LoadDoc();
         if (draft != null) Shown += (s, e) => { if (DevShots.Dir == null) BeginInvoke(() => OfferDraft(draft)); };
         _watch.Tick += (s, e) => WatchDeck(); _watch.Start(); Disposed += (s, e) => _watch.Dispose();
+    }
+
+    TextBox _find;
+    /// <summary>이름 · 페이지 · 하는 일로 찾아 그 버튼을 고른다 (first = 글자를 고칠 때: 지금 것부터, 아니면 다음 것)</summary>
+    void FindNext(bool first)
+    {
+        var words = _find.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries); if (words.Length == 0) { _status.Text = ""; return; }
+        var l = new List<(int p, int b)>(); for (int p = 0; p < Pages.Count; p++) { var bs = Pages[p]["buttons"] as JsonArray; for (int i = 0; i < (bs?.Count ?? 0); i++) if (bs[i] is JsonObject o && (string)o["kind"] != "empty" && DeckReview.Hit(Pages[p].AsObject(), o, words)) l.Add((p, i)); }
+        if (l.Count == 0)
+        {
+            var other = DeckReview.Find(_find.Text).Select(x => (string)JsonSerializer.SerializeToNode(x)["preset"]).Distinct().Where(n => n != I18n.T(DeckStore.Label(_deck.Profile))).ToList();
+            _status.Text = other.Count > 0 ? I18n.T("다른 프리셋에 있습니다: ") + string.Join(", ", other) : "찾는 버튼이 없습니다"; return;
+        }
+        int at = l.FindIndex(x => x.p == _page && x.b == _sel), k = at < 0 ? Math.Max(0, l.FindIndex(x => x.p > _page || x.p == _page && x.b > _sel)) : first ? at : (at + 1) % l.Count;
+        bool was = _find.Focused; if (l[k].p != _page) { _page = l[k].p; _sel = -1; Reload(); } Selected = l[k].b; _grid.ShowCell(l[k].b); if (was) _find.Focus();
+        _status.Text = $"{k + 1} / {l.Count} · {Pages[_page]["name"]}";
     }
 
     public bool Unsaved => _dirty;
@@ -610,6 +638,9 @@ public sealed class DeckEditor : ThemedForm
             "app_volume" => $"{a["app"]} " + (a["level"] != null ? "볼륨 " + a["level"] : a["mute"] != null ? Mute(a) : "볼륨 " + ((int?)a["delta"] > 0 ? "+" : "") + a["delta"]),
             "obs" => $"OBS {a["action"]} {a["scene"]}".Trim(),
             "piece" => "화면 조각 누르기",
+            "sound" => "소리 재생: " + Trunc((string)a["file"]), "sound_stop" => "소리 모두 멈춤", "audio_device" => "출력 장치: " + a["device"], "clipboard_text" => "클립보드에 글자 넣기", "open_folder" => "받은 파일 폴더 열기", "renow_mixer" => "Rewynd 녹음 믹서",
+            "timer" => (a["up"]?.ToString() is "true" or "True" ? "스톱워치" : "타이머 " + Marks.Clock(int.TryParse(a["sec"]?.ToString(), out int ts) ? ts : 300)) + ((string)a["op"] switch { "start" => " 처음부터", "add" => " 시간 더하기", "reset" => " 처음으로", _ => "" }),
+            "count" => (string)a["op"] == "set" ? "세기 → " + (a["to"] ?? 0) : "세기 " + (int.TryParse(a["by"]?.ToString(), out int cb) ? cb : 1).ToString("+#;-#;0"),
             "command" => "명령: " + Trunc((string)a["cmd"]),
             "page" => "페이지 이동",
             _ => t
@@ -720,7 +751,7 @@ public sealed class DeckEditor : ThemedForm
         {
             base.OnMouseDoubleClick(e);
             var b = _ed.SelButton; if (b?["action"] == null) return;
-            try { await Program.Deck.Press("editor|" + b["id"], WithPiece(b)); } catch (Exception ex) { I18n.Box(this, ex.Message); }
+            try { await DeckForms.Press(this, "editor|" + b["id"], WithPiece(b)); } catch (Exception ex) { I18n.Box(this, ex.Message); }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -815,7 +846,7 @@ static class ActionDialog
     {
         ("hotkey","단축키"),("text","글자 입력"),("key","키 하나 (누르기/떼기)"),("launch","프로그램 실행"),("launch_multi","여러 프로그램 한꺼번에 실행"),("url","웹 주소 열기"),("http","웹 요청 (웹훅 · HTTP API)"),("window","창 제어 (앞으로 · 최소화 · 모니터 옮기기)"),("media","미디어"),
         ("volume","볼륨"),("app_volume","앱 볼륨"),("audio_device","출력 장치 바꾸기"),("mic","마이크 켜기/끄기"),("sound","소리 재생 (사운드보드)"),("sound_stop","소리 모두 멈춤"),
-        ("obs","OBS"),("power","전원"),("now","Now 앱"),("replay","리플레이 (Rewynd)"),("renow_mixer","Rewynd 녹음 믹서"),("macro","흐름 · 매크로 (여러 단계)"),("clipboard_text","클립보드에 글자 넣기"),("open_folder","받은 파일 폴더 열기"),("command","명령 실행"),("page","페이지 이동 (폰/태블릿)")
+        ("obs","OBS"),("power","전원"),("now","Now 앱"),("replay","리플레이 (Rewynd)"),("renow_mixer","Rewynd 녹음 믹서"),("macro","흐름 · 매크로 (여러 단계)"),("timer","타이머 · 스톱워치"),("count","세기 (버튼에 수 보이기)"),("clipboard_text","클립보드에 글자 넣기"),("open_folder","받은 파일 폴더 열기"),("command","명령 실행"),("page","페이지 이동 (폰/태블릿)")
     };
 
     static readonly Dictionary<string, (string key, string label, string hint)[]> Fields = new()
@@ -866,12 +897,12 @@ static class ActionDialog
         HostWindow.DarkBars(body); body.ControlAdded += (s, e) => { void D(Control c) { if (c is ListBox or TextBox { Multiline: true }) HostWindow.DarkBars(c); foreach (Control k in c.Controls) D(k); } D(e.Control); };
 
         var boxes = new Dictionary<string, TextBox>();
-        TextBox appList = null; DeckTools.FlowBox steps = null; CheckBox wait = null;
+        TextBox appList = null; DeckTools.FlowBox steps = null; CheckBox wait = null, vars = null; Func<JsonObject> mark = null;
         (string app, NowApps.Op op) nowPick = default;
         void Build()
         {
             foreach (Control c in body.Controls.Cast<Control>().ToList()) c.Dispose();
-            boxes.Clear(); steps = null; appList = null; wait = null;
+            boxes.Clear(); steps = null; appList = null; wait = vars = null; mark = null;
             string t = Types[type.SelectedIndex].key;
             if (t == "launch_multi")
             {
@@ -895,6 +926,7 @@ static class ActionDialog
                 return;
             }
             if (t == "now") { NowPanel(); return; }
+            if (t is "timer" or "count") { mark = DeckForms.MarkFields(f, body, t, cur); return; }
             if (t == "launch") LaunchModeRow(false);
             foreach (var (key, label, hint) in Fields.GetValueOrDefault(t, Array.Empty<(string, string, string)>()))
             {
@@ -902,6 +934,11 @@ static class ActionDialog
                 var tb = new TextBox { Width = T.Dpi(470), BackColor = Card, ForeColor = Fg, BorderStyle = BorderStyle.FixedSingle, PlaceholderText = I18n.T(hint), Text = cur != null && (string)cur["type"] == t ? cur[key]?.ToString() ?? "" : "" };
                 if (MultiFields.Contains(key)) { tb.Multiline = true; tb.AcceptsReturn = true; tb.ScrollBars = ScrollBars.Vertical; tb.Height = T.Dpi(70); tb.Font = new Font("Consolas", Theme.Pt(9f)); tb.Text = tb.Text.Replace("\r\n", "\n").Replace("\n", "\r\n"); }
                 boxes[key] = tb; body.Controls.Add(tb);
+            }
+            if (Fill.Can(t))
+            {
+                vars = new CheckBox { Text = "누를 때 값 넣기", AutoSize = true, Margin = new Padding(0, 10, 0, 2), Checked = (string)cur?["type"] == t && cur["vars"]?.ToString() is "true" or "True" }; var tip = DeckTools.Cap(DeckForms.VarsHint, 470); tip.Visible = vars.Checked; vars.CheckedChanged += (s, e) => tip.Visible = vars.Checked;
+                body.Controls.Add(vars); body.Controls.Add(tip);
             }
             if (t == "launch") { DirectPanel(false); ApplyLaunchMode(); }
             if (t == "command") { wait = new CheckBox { Text = "끝날 때까지 기다리기 (실패하면 알려 줌 · 다시 누르면 멈춤)", AutoSize = true, Margin = new Padding(0, 8, 0, 4), Checked = (string)cur?["type"] == "command" && cur["wait"]?.ToString() is "true" or "True" }; body.Controls.Add(wait); }
@@ -1085,6 +1122,7 @@ static class ActionDialog
                 a["steps"] = steps.Steps.DeepClone();
                 return a;
             }
+            if (mark != null) return mark();
             if (t == "now")
             {
                 a["app"] = nowPick.app; a["op"] = nowPick.op.Id;
@@ -1104,6 +1142,7 @@ static class ActionDialog
                 else a[k] = k == "text" ? tb.Text : MultiFields.Contains(k) ? tb.Text.Replace("\r\n", "\n") : v;
             }
             if (wait?.Checked == true) a["wait"] = true;
+            if (vars?.Checked == true) a["vars"] = true;
             // 비워 두면 눌러도 아무 일이 없는 칸은 여기서 알려 준다
             string need = t switch { "hotkey" => "keys", "key" => "key", "launch" => "path", "url" or "http" => "url", "sound" => "file", "command" => "cmd", "media" or "power" or "obs" => "action", "app_volume" => "app", "audio_device" => "device", _ => null };
             if (need != null && a[need] == null) { error = I18n.T("칸을 채우세요: ") + I18n.T(Fields[t].First(x => x.key == need).label); return null; }
@@ -1124,7 +1163,7 @@ static class ActionDialog
         test.Click += async (s, e) =>
         {
             var a = Result(out var err); if (a == null) { status.Text = err; return; }
-            try { status.Text = await Program.Deck.Press("dialog|" + f.GetHashCode(), a); } catch (Exception ex) { status.Text = "실패: " + ex.Message; }
+            try { status.Text = await DeckForms.Press(f, "dialog|" + f.GetHashCode(), a) ?? ""; } catch (Exception ex) { status.Text = "실패: " + ex.Message; }
         };
         ok.Click += (s, e) => { if (Result(out var err) == null) { status.Text = err; f.DialogResult = DialogResult.None; } };
         return f.ShowDialog(owner) == DialogResult.OK ? Result(out _) : null;

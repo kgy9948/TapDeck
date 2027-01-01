@@ -93,6 +93,8 @@ public static class SystemControl
     [DllImport("powrprof.dll")] static extern bool SetSuspendState(bool hibernate, bool force, bool disableWake);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
 
+    /// <summary>끄기 · 다시 시작을 누른 뒤 취소할 수 있는 시간</summary>
+    public const int OffSeconds = 5;
     public static string Power(string action, HostConfig cfg)
     {
         if (DevDry.Skip("power " + action)) return "dry: " + action;
@@ -112,7 +114,7 @@ public static class SystemControl
             case "shutdown":
             case "restart":
                 if (!cfg.AllowPowerOff) throw new UnauthorizedAccessException("PC에서 원격 전원 끄기가 꺼져 있습니다");
-                Process.Start(new ProcessStartInfo("shutdown.exe", (action == "shutdown" ? "/s" : "/r") + " /t 5 /c \"TapDeck 에서 요청\"") { CreateNoWindow = true, UseShellExecute = false });
+                Process.Start(new ProcessStartInfo("shutdown.exe", (action == "shutdown" ? "/s" : "/r") + " /t " + OffSeconds + " /c \"TapDeck 에서 요청\"") { CreateNoWindow = true, UseShellExecute = false });
                 return action == "shutdown" ? "5초 뒤 종료" : "5초 뒤 다시 시작";
             case "cancel":
                 Process.Start(new ProcessStartInfo("shutdown.exe", "/a") { CreateNoWindow = true, UseShellExecute = false });

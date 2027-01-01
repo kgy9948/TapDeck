@@ -20,7 +20,7 @@ namespace NowKit
             code = 0;
             try
             {
-                string me = Self, dir = Path.GetDirectoryName(me), to = Path.Combine(dir, newName + ".exe");
+                string me = Self, dir = Path.GetDirectoryName(me), to = Path.Combine(dir, newName + (me.EndsWith(".com", StringComparison.OrdinalIgnoreCase) ? ".com" : ".exe"));   // 이름.com = 명령줄용 사본
                 if (!oldNames.Contains(Path.GetFileNameWithoutExtension(me), StringComparer.OrdinalIgnoreCase) || !File.Exists(to)) return false;
                 using (var p = Process.Start(new ProcessStartInfo(to, string.Join(" ", args.Select(Quote))) { UseShellExecute = false, WorkingDirectory = dir }))
                     if (wait) { p.WaitForExit(); code = p.ExitCode; }
@@ -28,7 +28,14 @@ namespace NowKit
             }
             catch { return false; }   // 넘겨주지 못하면 옛 이름인 채로 그대로 켬
         }
-        internal static string Quote(string s) => s.Length > 0 && s.IndexOfAny(new[] { ' ', '"', '\t' }) < 0 ? s : "\"" + s.Replace("\"", "\\\"") + (s.EndsWith("\\") ? "\\" : "") + "\"";
+        /// <summary>명령줄의 인자 하나: 따옴표 앞과 맨 끝의 \ 는 두 배로 (무엇이 들어 있어도 인자 하나로 남음)</summary>
+        internal static string Quote(string s)
+        {
+            if (s.Length > 0 && s.IndexOfAny(new[] { ' ', '"', '\t', '\n', '\v' }) < 0) return s;
+            var b = new System.Text.StringBuilder("\""); int n = 0;
+            foreach (char c in s) { if (c == '\\') { n++; continue; } b.Append('\\', c == '"' ? n * 2 + 1 : n); n = 0; b.Append(c); }
+            return b.Append('\\', n * 2).Append('"').ToString();
+        }
 
         /// <summary>새 이름으로 잘 켜진 뒤 (30초쯤) 한 번: 옛 설정 폴더 정리 · 옛 exe 를 가리키던 자동 실행 값과 바로 가기를 돌리고 옛 exe 를 지움. keep = 아직 옛 exe 를 부르는 것이 있음 (작업 스케줄러). busy = 옛 이름의 앱이 돌고 있음 (안 주면 프로세스 이름으로 봄)</summary>
         public static void Settle(string newName, string[] oldNames, (string oldDir, string newDir)[] folders, Func<bool> keep, Action<string> log, int delayMs = 30000, bool? busy = null)

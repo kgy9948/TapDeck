@@ -3843,3 +3843,109 @@ Windows 소리 설정에서 '이 장치로 듣기'가 켜진 마이크가 있습
 {0} · 사용량 포함	{0} · with usage
 '{0}' 을(를) 켜지 못했습니다: {1}	Could not start '{0}': {1}
 PC 에 연결되어 있지 않아 보내지 못했습니다	Not sent: no connection to the PC
+값을 적어 주세요	Fill in the values
+덱 파일 살펴보기	Look at the deck file
+버튼 {0}개. 프로그램을 켜거나 글자를 치는 버튼은 없습니다.	{0} buttons. None of them starts programs or types text.
+버튼 {0}개 가운데 PC 에서 프로그램을 켜거나, 글자를 치거나, 밖으로 요청을 보내는 동작이 {1}개 있습니다. 모르는 사람이 만든 덱이면 아래를 읽어 보고 정하세요.	{0} buttons, with {1} actions that start programs, type text or send requests from the PC. If you don't know who made this deck, read the list below before you decide.
+위험할 수 있는 동작 빼고 가져오기	Import without risky actions
+그대로 가져오기	Import as is
+가져오기	Import
+누름 기록	Press log
+누름 기록…	Press log…
+되돌렸습니다	Taken back
+되돌리면: 	Back to: 
+아직 누른 버튼이 없습니다	No buttons pressed yet
+비우면 이 버튼만의 값	Leave empty to keep it for this button only
+한 번에 더할 수 (빼려면 -1)	Amount per press (-1 to count down)
+맞출 수	Number to set
+세기 (더하기 · 빼기)	Count (up or down)
+정한 수로 맞추기	Set to a number
+이름 (같은 이름의 버튼끼리 한 수를 함께 셈)	Name (buttons with the same name share one count)
+버튼에 센 수가 보입니다. 길게 누르기를 따로 정하지 않으면 길게 눌러 0 으로 돌립니다.	The button shows the count. Hold it to go back to 0, unless you set your own hold action.
+예: 컵라면	e.g. Noodles
+끝났을 때 알림에 보일 이름 (선택)	Name in the notice when it ends (optional)
+끝나면 할 동작 (선택)	Action when it ends (optional)
+더할 시간 (초, 빼려면 -)	Time to add (seconds, - to take off)
+타이머 (남은 시간)	Timer (time left)
+스톱워치 (흐른 시간)	Stopwatch (time passed)
+시작 · 잠깐 멈춤	Start or pause
+처음부터 시작	Start over
+시간 더하기	Add time
+처음으로	Reset
+이름 (같은 이름의 버튼끼리 한 타이머를 함께 씀)	Name (buttons with the same name share one timer)
+남은 시간이 버튼에 보이고, 끝나면 PC 에 알림이 뜹니다. 길게 누르기를 따로 정하지 않으면 길게 눌러 처음으로 돌립니다.	The button shows the time left, and the PC shows a notice when it ends. Hold the button to reset it, unless you set your own hold action.
+누를 때 값 넣기	Fill in values when pressed
+글자 안에 {묻기:이름} 을 적으면 누를 때 물어봅니다. {묻기:채널|일반,개발} 처럼 적으면 고르게 하고, {날짜} {시각} {클립보드} {세기:이름} 도 그때의 값으로 바뀝니다.	Write {ask:name} in the text and you are asked when you press. {ask:channel|general,dev} lets you choose, and {date} {time} {clipboard} {count:name} become the value of that moment.
+타이머 · 스톱워치	Timer · stopwatch
+스톱워치	Stopwatch
+타이머	Timer
+세기	Count
+세기 (버튼에 수 보이기)	Count (number on the button)
+타이머 {0}	Timer {0}
+타이머 {0} 처음부터	Timer {0}, start over
+타이머 {0} 시간 더하기	Timer {0}, add time
+타이머 {0} 처음으로	Timer {0}, reset
+스톱워치 처음부터	Stopwatch, start over
+스톱워치 시간 더하기	Stopwatch, add time
+스톱워치 처음으로	Stopwatch, reset
+세기 → {0}	Count → {0}
+세기 {0}	Count {0}
+세던 수 {0}	Count {0}
+시작: {0}	Started: {0}
+처음으로: {0}	Reset: {0}
+남은 시간 {0}	{0} left
+잠깐 멈춤: {0}	Paused: {0}
+이어서: {0}	Going on: {0}
+시간이 다 됐습니다	Time is up
+버튼을 누르면 {0} 으로 맞춥니다	The button sets it to {0}
+버튼을 누르면 {0} 만큼 셉니다	The button counts {0}
+버튼을 누르면 스톱워치가 돕니다	The button runs the stopwatch
+버튼을 누르면 {0} 타이머가 돕니다	The button runs a {0} timer
+버튼 찾기	Find a button
+찾는 버튼이 없습니다	No button found
+이 버튼은 누를 때 값을 물어봅니다: {0}. 폰/태블릿의 TapDeck 1.10 이상이나 PC 의 서브 모니터에서 누르세요	This button asks for a value: {0}. Press it in TapDeck 1.10 or later on a phone or tablet, or on the PC's second screen
+명령과 프로그램 인수에는 클립보드를 넣을 수 없습니다 (복사한 글이 그대로 실행될 수 있음)	The clipboard can't be used in commands and program arguments (copied text could be run as a command)
+명령에 넣을 수 없는 글자가 있습니다: & | < > ^ % ! " ( )	These characters can't be used in a command: & | < > ^ % ! " ( )
+프로그램 인수에 넣을 수 없는 글자가 있습니다: 따옴표 · 줄 바꿈	Quotes and line breaks can't be used in program arguments
+실행 창 · 시스템 단축키	Run box or system shortcut
+누르지 않아도 웹 주소를 확인	Checks a web address without a press
+PC 의 파일을 확인	Checks a file on the PC
+PC 볼륨 {0}	PC volume {0}
+PC 볼륨 {0} · 소리 꺼짐	PC volume {0}, muted
+{0} 볼륨 {1} · 소리 꺼짐	{0} volume {1}, muted
+출력 장치: {0}	Output device: {0}
+Rewynd 음소거 되돌리기	Rewynd mute as before
+재생/일시정지 다시 바꾸기	play/pause as before
+리플레이 버퍼 다시 바꾸기	replay buffer as before
+PC 끄기 취소	cancel the shutdown
+창을 원래대로	window as before
+({0}단계 가운데 되돌릴 수 있는 {1}개)	({1} of {0} steps can be taken back)
+기록에 없는 누름입니다	This press is no longer in the log
+이미 되돌렸습니다	Already taken back
+되돌릴 수 있는 시간이 지났습니다	It is too late to take this back
+되돌림: {0}	Taken back: {0}
+그 창이 이미 닫혔습니다	That window is already closed
+로그인하기 전에는 새 기기를 페어링할 수 없습니다	New devices can't be paired before you sign in
+이 PC 는 암호화한 연결만 받습니다. 폰/태블릿 · 시계의 TapDeck 을 1.10 이상으로 업데이트하세요	This PC accepts encrypted connections only. Update TapDeck on the phone, tablet or watch to 1.10 or later
+잘못된 요청입니다	Invalid request
+다른 기기가 페어링하는 중입니다. 잠시 뒤 다시 하세요	Another device is pairing. Try again in a moment
+페어링 시간이 지났습니다. 다시 하세요	Pairing took too long. Try again
+버튼 찾기 (Ctrl+F)	Find a button (Ctrl+F)
+이 덱에는 토큰이나 암호로 보이는 값이 {0}개 있습니다 ({1}).	This deck holds {0} values that look like tokens or passwords ({1}).
+빼고 내보낼까요? 내가 백업하려는 것이면 '아니요' 를 누르세요.	Leave them out of the file? Choose No if this is your own backup.
+이 덱에는 토큰이나 암호로 보이는 값이 {0}개 있습니다 ({1}).\n\n빼고 내보낼까요? 내가 백업하려는 것이면 '아니요' 를 누르세요.	This deck holds {0} values that look like tokens or passwords ({1}).\n\nLeave them out of the file? Choose No if this is your own backup.
+다른 프리셋에 있습니다: 	In another preset: 
+어느 기기에서 무엇을 눌렀는지 보여 줍니다. 기록은 저장하지 않으며 TapDeck 을 끄면 사라집니다. 입력한 글자와 명령의 내용은 적지 않습니다.	Shows what was pressed on which device. The log is never saved and is gone when TapDeck closes. Typed text and the contents of commands are not recorded.
+누름 기록 남기기 (되돌리기에도 씁니다)	Keep a press log (also needed to take presses back)
+누름 기록이 꺼져 있습니다	The press log is off
+기록 지우기	Clear log
+시간	Time
+암호화한 연결만 받기	Accept encrypted connections only
+아직 암호화하지 않고 연결하는 기기가 {0}대 있습니다. 켜면 그 기기는 TapDeck 을 1.10 이상으로 올릴 때까지 연결되지 않습니다. 켤까요?	{0} devices still connect without encryption. If you turn this on, they can't connect until they have TapDeck 1.10 or later. Turn it on?
+1.10 이상의 폰/태블릿 · Wear OS 앱은 자동으로 암호화해 연결합니다. 샤오미 시계 앱은 직접 연결할 때 암호화를 할 수 없어, 이것을 켜면 폰을 거쳐야 합니다.	Phones, tablets and Wear OS watches with 1.10 or later encrypt the connection by themselves. The Xiaomi watch app can't encrypt a direct connection, so it has to go through the phone when this is on.
+암호화	Encrypted
+암호화 안 됨 (예전 앱)	Not encrypted (older app)
+받은 파일이 릴리스의 것과 달라 지웠습니다. 잠시 뒤 다시 해 보세요.	The downloaded file did not match the release, so it was deleted. Please try again later.
+이 릴리스에는 파일이 진짜인지 확인할 값이 없어 설치하지 않습니다. 잠시 뒤 다시 해 보세요.	This release has no checksum to verify the file, so it was not installed. Please try again later.
+타이머 시작 전	timer not started
+소리 재생: {0}	Play sound: {0}

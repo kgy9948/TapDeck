@@ -147,7 +147,7 @@ fun FlowEditor(json: String, onChange: (String) -> Unit) {
         if (!alive) {
             FilledTonalButton(onClick = { adding = r }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text(" 단계 넣기") }
             OutlinedButton(enabled = r.length() > 0, onClick = {
-                scope.launch { testErr = null; try { test = PcClient.post("/api/action/flow", JSONObject().put("steps", r)) } catch (e: Exception) { testErr = if (VersionMatch.pcBelow(1, 9)) NEED_PC else e.message } }
+                scope.launch { testErr = null; try { test = DeckAsk.with { v -> PcClient.post("/api/action/flow?ask=1", JSONObject().put("steps", r).apply { if (v != null) put("asks", v) }) } } catch (_: DeckAsk.Cancelled) {} catch (e: Exception) { testErr = if (VersionMatch.pcBelow(1, 9)) NEED_PC else e.message } }
             }) { Icon(Icons.Filled.SkipNext, null, Modifier.size(18.dp)); Text(" 한 단계씩 시험") }
             TextButton(onClick = { raw = true }) { Text("JSON") }
         } else {

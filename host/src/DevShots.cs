@@ -69,6 +69,9 @@ static class DevShots
                             System.Text.Json.Nodes.JsonObject J(string json) => System.Text.Json.Nodes.JsonNode.Parse(json).AsObject();
                             ActionDialog.Edit(w, key switch
                             {
+                                "action-timer" => J("""{"type":"timer","sec":180,"title":"Ramen","done":{"type":"sound","file":"airhorn.mp3"}}"""),
+                                "action-count" => J("""{"type":"count","by":1}"""),
+                                "action-text" => J("""{"type":"text","text":"Hello {묻기:이름}","vars":true}"""),
                                 "action-now" => J("{\"type\":\"now\",\"app\":\"AlarmNow\",\"op\":\"in\",\"min\":\"10\"}"),
                                 "action-flow" => J("""{"type":"macro","steps":[{"type":"launch","path":"obs64.exe","name":"OBS"},{"type":"wait","from":{"kind":"app_run","app":"obs64"},"is":"on","sec":30},{"type":"if","from":{"kind":"mic"},"is":"off","then":[{"type":"mic","mute":"off"}],"else":[]},{"type":"repeat","times":3,"steps":[{"type":"volume","delta":5},{"type":"delay","ms":300}]},{"type":"obs","action":"stream"}]}"""),
                                 "action-launch-pick" => J("{\"type\":\"launch\",\"from\":\"installed\",\"path\":\"notepad.exe\"}"),
@@ -77,6 +80,13 @@ static class DevShots
                                 _ => J("{\"type\":\"launch_multi\",\"from\":\"path\",\"apps\":[{\"path\":\"discord:\"},{\"path\":\"C:\\\\Program Files\\\\obs-studio\\\\bin\\\\64bit\\\\obs64.exe\"},{\"path\":\"chrome.exe\",\"args\":\"https://twitch.tv\"}]}")
                             });
                             continue;
+                        }
+                        if (key is "ask" or "review" or "log")
+                        {
+                            if (key == "log" && DevDry.On) foreach (var (id, who) in new[] { ("v", "Living room tablet"), ("say", "Phone"), ("m", "Living room tablet"), ("t", "Phone"), ("c", "Phone") }) try { PressLog.Who(who); await Program.Deck.RunButton(id, null, values: new() { ["who"] = "Kim" }); } catch (ArgumentException) { }
+                            using Form tool = key == "ask" ? DeckForms.AskForm(new() { new("Channel", "general", new() { "general", "dev" }), new("Message", "Be right back", new()) }, out _) : key == "log" ? DeckForms.LogForm()
+                                : DeckForms.ReviewForm(DeckCheck.Clean(System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(HostConfig.Dir, "review.json")))), out _);
+                            tool.StartPosition = FormStartPosition.Manual; tool.Location = Off; tool.Show(); await Task.Delay(1200); CapturePW(tool, $"{key}_{i}.png"); tool.Close(); continue;
                         }
                         if (key == "dpi")
                         {

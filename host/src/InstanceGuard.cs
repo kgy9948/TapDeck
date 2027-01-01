@@ -22,6 +22,9 @@ namespace PcLink
         public sealed class Other { public int Pid; public string Path; public DateTime? Started; }
         /// <summary>개발용 (테스트 프로필만): 창 대신 이 버튼을 고름 · 창을 화면 밖에 그려 PNG 로 저장</summary>
         public static string DevPick, DevShot;
+        /// <summary>돌고 있는 쪽이 창을 앞으로 가져온 다음 켜는 신호의 이름 (null = 쓰지 않음)</summary>
+        public static string ShownName;
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
         public static void ParseDev(string[] args)
         {
             int i = Array.IndexOf(args, "--dev-guard"); if (i >= 0 && i + 1 < args.Length) DevPick = args[i + 1];
@@ -38,6 +41,18 @@ namespace PcLink
             var others = Find(exeNames, profile, helperArgs);
             if (created && others.Count == 0) return true;
             if (quietIfRunning && DevPick == null) { Release(ref mutex, created); return false; }   // 로그온 자동 시작이 겹친 경우: 조용히 끝
+
+            // 잘 돌고 있으면 묻지 않고 그 창을 앞으로. 2.5초 안에 답이 없을 때만 (멈췄거나 예전 버전) 무엇을 할지 묻는다
+            if (ShownName != null && DevPick == null && others.Count > 0)
+                try
+                {
+                    using (var shown = new EventWaitHandle(false, EventResetMode.AutoReset, ShownName))
+                    {
+                        shown.Reset(); try { foreach (var o in others) AllowSetForegroundWindow(o.Pid); } catch { }
+                        showExisting?.Invoke(); if (shown.WaitOne(2500)) { Release(ref mutex, created); return false; }
+                    }
+                }
+                catch (UnauthorizedAccessException) { }
 
             while (true)
             {
