@@ -36,6 +36,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.pclink.companion.net.PcClient
 import com.pclink.companion.net.VersionMatch
 import kotlinx.coroutines.launch
+import com.pclink.companion.net.Safe
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
@@ -53,7 +54,7 @@ fun PiecePicker(old: JSONObject?, onDismiss: () -> Unit, onPick: (JSONObject) ->
         err = null
         try {
             val r = PcClient.raw("/api/screen/window?side=1600&hwnd=${w.optLong("hwnd")}", null, "X-Size")
-            if (r.code != 200) { err = if (r.code == 404) NEED_PC else try { JSONObject(String(r.bytes)).optString("error") } catch (_: Exception) { "HTTP ${r.code}" }; return }
+            if (r.code != 200) { err = if (r.code == 404) NEED_PC else try { Safe.obj(String(r.bytes)).optString("error") } catch (_: Exception) { "HTTP ${r.code}" }; return }
             val sz = r.head.orEmpty().split('x').mapNotNull { it.toFloatOrNull() }
             img = BitmapFactory.decodeByteArray(r.bytes, 0, r.bytes.size)?.asImageBitmap(); real = if (sz.size == 2) Size(sz[0], sz[1]) else Size(img!!.width.toFloat(), img!!.height.toFloat())
             win = w

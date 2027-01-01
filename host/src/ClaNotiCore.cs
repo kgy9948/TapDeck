@@ -1,4 +1,4 @@
-// ClaNotiNow 의 pc/src/Core.cs 그대로 (github.com/kgy9948/ClaNotiNow). 고칠 때는 양쪽 같이
+// PingMen(옛 ClaNotiNow) 의 pc/src/Core.cs 그대로 (github.com/kgy9948/PingMen). 고칠 때는 양쪽 같이. TapDeck 에만 있는 것: Composer.Waiting (맨 아래 표시)
 // ClaNotiNow 공용 코어: Claude Code 후크 입력 → 세션 추적 → transcript 요약 → 알림 내용 만들기
 // ClaNotiNow.exe 와 DeckNow 호스트(실험실 플러그인)가 이 파일을 그대로 같이 쓴다. 전송 방식만 각자 다르다.
 using System.Text;
@@ -8,11 +8,18 @@ using System.Text.RegularExpressions;
 
 namespace ClaNotiNow.Core;
 
+/// <summary>알림 글의 언어 (PC 설정 '언어'를 따름. 부르는 쪽이 정하지 않으면 한국어)</summary>
+public static class Say
+{
+    public static bool En;
+    public static string T(string ko, string en) => En ? en : ko;
+}
+
 /// <summary>폰으로 보내는 알림 한 건. JSON 키는 camelCase (안드로이드 앱 · DeckNow 앱이 같은 키를 읽음)</summary>
 public sealed class Alert
 {
     public int V { get; set; } = 1;
-    /// <summary>done (세션 하나 끝) · all (모든 세션 끝) · ask (답이 필요함) · input (권한 확인 대기) · test</summary>
+    /// <summary>done (세션 하나 끝) · all (모든 세션 끝) · ask (답이 필요함) · input (권한 확인 대기) · stop (오류로 멈춤) · sync (조용히 값만) · test</summary>
     public string Kind { get; set; } = "done";
     public string Title { get; set; } = "";
     /// <summary>알림에 바로 보이는 요약: 무엇을 했는지</summary>
@@ -33,7 +40,14 @@ public sealed class Alert
     public int Dur { get; set; }
     /// <summary>사용량 (5시간 · 주간). 폰 앱이 초기화 시각에 맞춰 알람을 건다</summary>
     public UsageInfo Usage { get; set; }
+    /// <summary>오늘 이 PC 에서 Claude 가 한 일의 합계. 폰의 '하루 정리'가 그대로 씀</summary>
+    public DayInfo Day { get; set; }
+    /// <summary>지금 일하는 세션 전부 ('지금 하는 일'을 켰을 때만, 없으면 빈 목록). 폰은 늘 이 목록으로 통째로 바꿈</summary>
+    public List<LiveItem> Live { get; set; }
     public long Ts { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    /// <summary>실제로 보낸 시각 (ms). 늦게 다시 보낸 알림에서도 폰이 순서와 시계 차이를 알 수 있게</summary>
+    public long Sent { get; set; }
 
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -44,6 +58,30 @@ public sealed class Alert
     public string ToJson() => JsonSerializer.Serialize(this, Json);
     public static Alert FromJson(string s) => JsonSerializer.Deserialize<Alert>(s, Json);
 }
+
+/// <summary>일하는 세션 하나. Est · Est2 = 이 프로젝트의 지난 작업 절반 · 열에 여덟이 끝난 시간(초), 실험 기능을 켰을 때만</summary>
+public sealed class LiveItem
+{
+    public string Id { get; set; }
+    public string S { get; set; }
+    public string P { get; set; }
+    /// <summary>시작한 시각 (유닉스 밀리초)</summary>
+    public long At { get; set; }
+    public int? Est { get; set; }
+    public int? Est2 { get; set; }
+}
+public sealed class DayInfo
+{
+    /// <summary>날짜 (PC 의 시간대, yyyy-MM-dd)</summary>
+    public string D { get; set; }
+    public int N { get; set; }
+    public long Sec { get; set; }
+    public int Files { get; set; }
+    public int Cmds { get; set; }
+    /// <summary>오래 걸린 프로젝트부터 셋</summary>
+    public List<DayProject> Top { get; set; }
+}
+public sealed class DayProject { public string P { get; set; } public int N { get; set; } public long Sec { get; set; } }
 
 public sealed class UsageWindow
 {
@@ -76,24 +114,62 @@ public sealed class Rules
     public bool UsageAlerts { get; set; } = true;
     /// <summary>이 비율을 넘을 때마다 한 번씩 알림 (주황 · 빨강 · 99 · 100)</summary>
     public int[] UsageLevels { get; set; } = { 80, 90, 99, 100 };
+    /// <summary>모든 작업이 끝났을 때(진행 중인 세션도, 뒤에서 도는 작업도 없을 때) 정해 둔 말을 알림 제목으로 띄움</summary>
+    public bool AllDoneAlert { get; set; } = true;
+    public const string AllDoneDefault = "모든 작업이 끝났습니다.", AllDoneDefaultEn = "All work is done.";
+    public static string AllDoneStd => Say.T(AllDoneDefault, AllDoneDefaultEn);
+    public const int AllDoneMax = 80;
+    /// <summary>그때 띄울 말 (비우면 기본 문구)</summary>
+    public string AllDoneText { get; set; } = AllDoneDefault;
+    public string AllDoneTitle() { string s = Regex.Replace(AllDoneText ?? "", @"\s+", " ").Trim(); return s.Length == 0 || s is AllDoneDefault or AllDoneDefaultEn ? AllDoneStd : s.Length > AllDoneMax ? s[..AllDoneMax] : s; }
+    /// <summary>API 오류 · 사용 한도로 일이 중간에 멈췄을 때 알림</summary>
+    public bool StopAlerts { get; set; } = true;
+    /// <summary>지금 일하는 세션을 폰에 보이기 (일을 시작할 때마다 짧은 소식을 하나 더 보냄)</summary>
+    public bool Live { get; set; }
+    /// <summary>실험실: 지난 작업으로 짐작한 걸리는 시간도 함께</summary>
+    public bool LabEstimate { get; set; }
+    /// <summary>프로젝트(작업 폴더 이름)마다 다르게. 적히지 않은 프로젝트는 모두 알림</summary>
+    public List<ProjectRule> Projects { get; set; } = new();
+    public string For(string project)
+    {
+        string m = project == null ? null : Projects?.FirstOrDefault(x => string.Equals(x?.Name, project, StringComparison.OrdinalIgnoreCase))?.Mode;
+        return m is "ask" or "off" ? m : "all";
+    }
+    public void Set(string project, string mode)
+    {
+        Projects ??= new(); Projects.RemoveAll(x => x == null || string.Equals(x.Name, project, StringComparison.OrdinalIgnoreCase));
+        if (mode is "ask" or "off") Projects.Add(new ProjectRule { Name = project, Mode = mode });
+    }
 }
+/// <summary>Mode: all (모두) · ask (질문 · 권한 확인 · 멈춤만) · off (알리지 않음)</summary>
+public sealed class ProjectRule { public string Name { get; set; } public string Mode { get; set; } }
 
 /// <summary>Claude Code 가 후크 명령의 stdin 으로 넘기는 JSON</summary>
 public sealed class HookInput
 {
-    public string Event, SessionId, TranscriptPath, Cwd, Message, NotificationType, ToolName;
+    public string Event, SessionId, TranscriptPath, Cwd, Message, NotificationType, ToolName, Error, LastMessage;
     public JsonObject ToolInput;
+    /// <summary>턴은 끝났지만 뒤에서 아직 도는 에이전트 수. 끝나면 세션이 다시 깨어남</summary>
+    public int Agents;
+    /// <summary>뒤에서 아직 도는 명령 수 (개발 서버처럼 끝나지 않는 것일 수 있어 따로 셈)</summary>
+    public int Shells;
     public static HookInput Parse(string json)
     {
         var o = JsonNode.Parse(json) as JsonObject ?? throw new FormatException("후크 입력이 JSON 객체가 아닙니다");
         string S(string k) => o[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var bg = (o["background_tasks"] as JsonArray)?.OfType<JsonObject>().Where(Running).ToList() ?? new();
+        int shells = bg.Count(IsShell);
         return new HookInput
         {
             Event = S("hook_event_name"), SessionId = S("session_id"), TranscriptPath = S("transcript_path"),
             Cwd = S("cwd"), Message = S("message"), NotificationType = S("notification_type"),
-            ToolName = S("tool_name"), ToolInput = o["tool_input"] as JsonObject,
+            ToolName = S("tool_name"), Error = S("error"), LastMessage = S("last_assistant_message"), ToolInput = o["tool_input"] as JsonObject,
+            Shells = shells, Agents = bg.Count - shells,
         };
     }
+    static bool IsShell(JsonObject t) => t["agent_type"] == null && (t["command"] != null || t["type"] is JsonValue v && v.TryGetValue<string>(out var s) && Regex.IsMatch(s, "bash|shell|monitor|command", RegexOptions.IgnoreCase));
+    /// <summary>끝난 작업만 뺀다. 상태를 모르면 도는 것으로 봄</summary>
+    static bool Running(JsonObject t) => !(t["status"] is JsonValue v && v.TryGetValue<string>(out var s) && s.ToLowerInvariant() is "completed" or "complete" or "failed" or "killed" or "stopped" or "cancelled" or "canceled" or "done" or "exited" or "error");
 }
 
 /// <summary>transcript(.jsonl) 에서 마지막 턴을 읽은 결과</summary>
@@ -104,6 +180,12 @@ public sealed class TurnInfo
     public List<string> Options = new(), Files = new(), Followups = new();
     public int Tools, Commands;
     public DateTimeOffset? Start, End;
+    /// <summary>후크가 준 마지막 답 (기록 파일보다 먼저 옴). 기록에 아직 답이 없을 때만 씀</summary>
+    public void Use(string last)
+    {
+        if (string.IsNullOrWhiteSpace(last) || LastText != null) return;
+        LastText = last.Trim(); HasAssistant = true; Transcript.Question(this);
+    }
 }
 
 public static class Transcript
@@ -113,98 +195,165 @@ public static class Transcript
         ["commit"] = "커밋", ["create_pr"] = "PR 만들기", ["merge"] = "병합", ["fix_ci"] = "CI 고치기",
         ["address_comments"] = "리뷰 반영", ["resolve_conflicts"] = "충돌 해결", ["verify"] = "확인하기",
         ["archive"] = "보관", ["new_session"] = "새 세션",
+    }, ActionNamesEn = new()
+    {
+        ["commit"] = "Commit", ["create_pr"] = "Create a PR", ["merge"] = "Merge", ["fix_ci"] = "Fix CI",
+        ["address_comments"] = "Address the review", ["resolve_conflicts"] = "Resolve conflicts", ["verify"] = "Verify",
+        ["archive"] = "Archive", ["new_session"] = "New session",
     };
+    static string ActionName(string k) => (Say.En ? ActionNamesEn : ActionNames).TryGetValue(k, out var n) ? n : k;
 
-    /// <summary>마지막 사용자 메시지부터 끝까지(= 이번 턴)를 요약한다. 파일을 못 읽으면 빈 TurnInfo</summary>
-    public static TurnInfo Read(string path)
+    /// <summary>마지막 사용자 메시지부터 끝까지(= 이번 턴)를 요약한다. 파일을 못 읽으면 빈 TurnInfo. turnToo = false 면 제목 · 폴더만</summary>
+    public static TurnInfo Read(string path, bool turnToo = true)
     {
         var t = new TurnInfo();
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return t;
-        List<string> lines;
-        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        using (var sr = new StreamReader(fs, Encoding.UTF8))
+        // 1) 제목 · 작업 폴더 · 이번 턴 시작 위치. 기록 파일은 수십 MB 가 되기도 하므로 통째로 올리지 않고,
+        //    필요한 말이 들어 있는 줄만 풀어 본다. 이번 턴은 그 자리부터 한 번 더 읽음
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan))
         {
-            lines = new List<string>();
-            string l;
-            while ((l = sr.ReadLine()) != null) lines.Add(l);
-        }
-        // 1) 제목 · 작업 폴더 · 이번 턴 시작 위치
-        int start = 0;
-        for (int i = 0; i < lines.Count; i++)
-        {
-            JsonObject o;
-            try { o = JsonNode.Parse(lines[i]) as JsonObject; } catch { continue; }
-            if (o == null) continue;
-            string type = Str(o, "type");
-            if (type == "custom-title" && Str(o, "customTitle") is { Length: > 0 } ct) t.Title = ct;
-            else if (type == "summary" && t.Title == null && Str(o, "summary") is { Length: > 0 } sm) t.Title = sm;
-            if (Str(o, "cwd") is { Length: > 0 } cwd) t.Cwd = cwd;
-            if (type == "user" && IsRealPrompt(o)) { start = i; t.Start = Time(o) ?? t.Start; }
-        }
-        // 2) 이번 턴의 assistant 내용
-        for (int i = start; i < lines.Count; i++)
-        {
-            JsonObject o;
-            try { o = JsonNode.Parse(lines[i]) as JsonObject; } catch { continue; }
-            if (o == null) continue;
-            if (Time(o) is { } ts) t.End = ts;
-            if (Str(o, "type") != "assistant" || o["isSidechain"]?.GetValue<bool>() == true) continue;
-            if (o["message"]?["content"] is not JsonArray content) continue;
-            foreach (var c in content.OfType<JsonObject>())
+            long start = 0; string lastCwd = null;
+            foreach (var (at, line) in Lines(fs))
             {
-                string ctype = Str(c, "type");
-                if (ctype == "text" && Str(c, "text") is { } tx && tx.Trim().Length > 0) { t.LastText = tx.Trim(); t.HasAssistant = true; }
-                else if (ctype == "tool_use")
-                {
-                    t.HasAssistant = true; t.Tools++;
-                    string name = Str(c, "name") ?? "";
-                    var inp = c["input"] as JsonObject;
-                    switch (name)
-                    {
-                        case "Edit" or "Write" or "MultiEdit" or "NotebookEdit":
-                            if ((Str(inp, "file_path") ?? Str(inp, "notebook_path")) is { } fp)
-                            {
-                                string fn = Path.GetFileName(fp.Replace('\\', '/').TrimEnd('/'));
-                                if (fn.Length > 0 && !t.Files.Contains(fn)) t.Files.Add(fn);
-                            }
-                            break;
-                        case "Bash" or "PowerShell": t.Commands++; break;
-                        // AskUserQuestion · ExitPlanMode 는 PreToolUse 후크가 그 순간 바로 알린다 (Stop 때는 이미 답한 뒤)
-                    }
-                    if (name.EndsWith("__wrap_up"))
-                    {
-                        t.Recap = Str(inp, "recap") ?? t.Recap;
-                        if (Str(inp, "ask") is { Length: > 0 } ask) t.Ask = ask;
-                        t.Blocked = inp?["blocked"]?.GetValue<bool>() == true;
-                        if (inp?["actions"] is JsonArray acts)
-                            t.Options = acts.OfType<JsonObject>()
-                                .Select(a => Str(a, "label") ?? (Str(a, "action") is { } k && ActionNames.TryGetValue(k, out var n) ? n : Str(a, "action")))
-                                .Where(x => !string.IsNullOrEmpty(x)).ToList();
-                    }
-                    else if (name.EndsWith("__start_session") && Str(inp, "initiation") == "own_initiative" && Str(inp, "title") is { Length: > 0 } st)
-                        t.Followups.Add(st);
-                }
+                var s = line.Span;
+                bool user = s.IndexOf("\"type\":\"user\""u8) >= 0 || s.IndexOf("\"type\": \"user\""u8) >= 0;
+                bool title = s.Length < 1 << 16 && (s.IndexOf("\"custom-title\""u8) >= 0 || s.IndexOf("\"summary\""u8) >= 0);
+                if (!user && !title) { if (s.IndexOf("\"cwd\""u8) >= 0) lastCwd ??= Str(Obj(line), "cwd"); continue; }
+                if (user && !title && s.IndexOf("\"tool_result\""u8) >= 0 && s.IndexOf("\"text\""u8) < 0) continue;   // 도구 결과만 든 줄 (가장 크고 많음)
+                var o = Obj(line); if (o == null) continue;
+                string type = Str(o, "type");
+                if (type == "custom-title" && Str(o, "customTitle") is { Length: > 0 } ct) t.Title = ct;
+                else if (type == "summary" && t.Title == null && Str(o, "summary") is { Length: > 0 } sm) t.Title = sm;
+                if (Str(o, "cwd") is { Length: > 0 } cwd) t.Cwd = cwd;
+                if (type == "user" && IsRealPrompt(o)) { start = at; t.Start = Time(o) ?? t.Start; }
+            }
+            t.Cwd ??= lastCwd;
+            if (turnToo)
+            {
+                fs.Seek(start, SeekOrigin.Begin);
+                foreach (var (_, line) in Lines(fs)) Turn(t, Obj(line));
             }
         }
+        Question(t);
+        return t;
+    }
+
+    /// <summary>한 줄씩 (시작 위치, 내용). 내용은 다음 줄을 읽기 전까지만 쓸 수 있음. 지나치게 긴 줄(64 MB)은 건너뜀</summary>
+    static IEnumerable<(long, ReadOnlyMemory<byte>)> Lines(Stream s)
+    {
+        byte[] buf = System.Buffers.ArrayPool<byte>.Shared.Rent(1 << 17); long pos = s.Position; int have = 0, from = 0; bool skip = false;
+        try
+        {
+            while (true)
+            {
+                int n = s.Read(buf, have, buf.Length - have); int end = have + n, scan = have;
+                while (true)
+                {
+                    int i = Array.IndexOf(buf, (byte)'\n', scan, end - scan); if (i < 0) break;
+                    if (!skip && i > from) yield return (pos + from, buf.AsMemory(from, i - from));
+                    skip = false; from = scan = i + 1;
+                }
+                if (n == 0) { if (!skip && end > from) yield return (pos + from, buf.AsMemory(from, end - from)); yield break; }
+                if (from > 0) { Buffer.BlockCopy(buf, from, buf, 0, end - from); pos += from; end -= from; from = 0; }
+                else if (end == buf.Length)
+                {
+                    if (buf.Length >= 1 << 26) { skip = true; pos += end; end = 0; }
+                    else { var big = System.Buffers.ArrayPool<byte>.Shared.Rent(buf.Length * 2); Buffer.BlockCopy(buf, 0, big, 0, end); System.Buffers.ArrayPool<byte>.Shared.Return(buf); buf = big; }
+                }
+                have = end;
+            }
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buf); }
+    }
+    static JsonObject Obj(ReadOnlyMemory<byte> line) { try { return JsonNode.Parse(line.Span) as JsonObject; } catch { return null; } }
+    static bool Bool(JsonObject o, string k) => o?[k] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+    /// <summary>사람이 멈췄거나(Esc) 오류로 끝나 이제 일하지 않는 세션인가: 기록의 마지막 말이 '중단' 표시나 API 오류.
+    /// 이때는 Stop 후크가 불리지 않아 '진행 중' 표시가 남는다</summary>
+    public static bool Ended(string path)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            fs.Seek(-Math.Min(fs.Length, 1 << 17), SeekOrigin.End);
+            bool ended = false;
+            foreach (var (_, line) in Lines(fs))
+            {
+                var o = Obj(line); string type = Str(o, "type"); if (type is not ("user" or "assistant") || Bool(o, "isSidechain")) continue;
+                if (type == "assistant") { ended = Bool(o, "isApiErrorMessage"); continue; }
+                var c = o["message"] is JsonObject m ? m["content"] : null;
+                string s = c is JsonValue v && v.TryGetValue<string>(out var x) ? x : (c as JsonArray)?.OfType<JsonObject>().Select(b => Str(b, "text")).FirstOrDefault(y => y != null);
+                ended = s != null && s.StartsWith("[Request interrupted by user", StringComparison.Ordinal);
+            }
+            return ended;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    static void Turn(TurnInfo t, JsonObject o)
+    {
+        if (o == null) return;
+        if (Time(o) is { } ts) t.End = ts;
+        if (Str(o, "type") != "assistant" || Bool(o, "isSidechain")) return;
+        if ((o["message"] as JsonObject)?["content"] is not JsonArray content) return;
+        foreach (var c in content.OfType<JsonObject>())
+        {
+            string ctype = Str(c, "type");
+            if (ctype == "text" && Str(c, "text") is { } tx && tx.Trim().Length > 0) { t.LastText = tx.Trim(); t.HasAssistant = true; }
+            else if (ctype == "tool_use")
+            {
+                t.HasAssistant = true; t.Tools++;
+                string name = Str(c, "name") ?? "";
+                var inp = c["input"] as JsonObject;
+                switch (name)
+                {
+                    case "Edit" or "Write" or "MultiEdit" or "NotebookEdit":
+                        if ((Str(inp, "file_path") ?? Str(inp, "notebook_path")) is { } fp)
+                        {
+                            string fn = Path.GetFileName(fp.Replace('\\', '/').TrimEnd('/'));
+                            if (fn.Length > 0 && !t.Files.Contains(fn)) t.Files.Add(fn);
+                        }
+                        break;
+                    case "Bash" or "PowerShell": t.Commands++; break;
+                    // AskUserQuestion · ExitPlanMode 는 PreToolUse 후크가 그 순간 바로 알린다 (Stop 때는 이미 답한 뒤)
+                }
+                if (name.EndsWith("__wrap_up"))
+                {
+                    t.Recap = Str(inp, "recap") ?? t.Recap;
+                    if (Str(inp, "ask") is { Length: > 0 } ask) t.Ask = ask;
+                    t.Blocked = Bool(inp, "blocked");
+                    if (inp?["actions"] is JsonArray acts)
+                        t.Options = acts.OfType<JsonObject>()
+                            .Select(a => Str(a, "label") ?? (Str(a, "action") is { } k ? ActionName(k) : null))
+                            .Where(x => !string.IsNullOrEmpty(x)).ToList();
+                }
+                else if (name.EndsWith("__start_session") && Str(inp, "initiation") == "own_initiative" && Str(inp, "title") is { Length: > 0 } st)
+                    t.Followups.Add(st);
+            }
+        }
+    }
+
+    internal static void Question(TurnInfo t)
+    {
         // 3) 요약 도구를 안 썼으면 마지막 답변에서 질문 한 줄을 찾는다
         if (t.Ask == null && t.LastText != null)
         {
-            var qline = t.LastText.Split('\n').Select(s => Plain(s)).LastOrDefault(s => s.Length > 3);
+            var qline = Enumerable.Reverse(t.LastText.Split('\n')).Select(s => Plain(s)).FirstOrDefault(s => s.Length > 3);
             if (qline != null && (qline.EndsWith('?') || qline.EndsWith('？'))) t.Ask = qline;
         }
-        return t;
     }
 
     static bool IsRealPrompt(JsonObject o)
     {
-        if (o["isMeta"]?.GetValue<bool>() == true || o["isSidechain"]?.GetValue<bool>() == true) return false;
-        var c = o["message"]?["content"];
-        if (c is JsonValue v && v.TryGetValue<string>(out var s)) return !s.StartsWith("<local-command") && s.Trim().Length > 0;
-        if (c is JsonArray a) return a.OfType<JsonObject>().Any(b => Str(b, "type") is "text" or "image");
+        if (Bool(o, "isMeta") || Bool(o, "isSidechain")) return false;
+        var c = (o["message"] as JsonObject)?["content"];
+        if (c is JsonValue v && v.TryGetValue<string>(out var s)) return !s.StartsWith("<local-command") && !s.StartsWith("[Request interrupted") && s.Trim().Length > 0;
+        if (c is JsonArray a) return a.OfType<JsonObject>().Any(b => Str(b, "type") is "text" or "image") && !a.OfType<JsonObject>().Any(b => Str(b, "text")?.StartsWith("[Request interrupted") == true);
         return false;
     }
 
-    static DateTimeOffset? Time(JsonObject o) => Str(o, "timestamp") is { } s && DateTimeOffset.TryParse(s, out var d) ? d : null;
+    static DateTimeOffset? Time(JsonObject o) => Str(o, "timestamp") is { } s && DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var d) ? d : null;
 
     static string Str(JsonObject o, string k)
     {
@@ -216,8 +365,9 @@ public static class Transcript
     public static string Plain(string s)
     {
         if (string.IsNullOrEmpty(s)) return s ?? "";
+        if (s.Length > 20000) s = s[..20000];   // 아래 정규식은 기호가 끝없이 이어지는 글에서 아주 느려질 수 있음
         s = Regex.Replace(s, @"```[\s\S]*?```", " ");
-        s = Regex.Replace(s, @"!?\[([^\]]*)\]\([^)]*\)", "$1");
+        s = Regex.Replace(s, @"!?\[([^\[\]]{0,500})\]\([^()]{0,1000}\)", "$1");
         s = Regex.Replace(s, @"(\*\*|__|`|~~)", "");
         s = Regex.Replace(s, @"^\s{0,3}(#{1,6}\s+|[-*+]\s+|>\s?)", "", RegexOptions.Multiline);
         return s.Trim();
@@ -233,38 +383,65 @@ public sealed class Tracker
         _busy = Path.Combine(stateDir, "busy"); _done = Path.Combine(stateDir, "done");
         Directory.CreateDirectory(_busy); Directory.CreateDirectory(_done);
     }
-    static string Safe(string sid) => Regex.Replace(sid ?? "unknown", @"[^A-Za-z0-9_-]", "_");
+    static string Safe(string sid) => string.Concat((sid ?? "unknown").Take(120).Select(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' ? c : '_'));
 
-    public void MarkBusy(string sid, string title)
-        => File.WriteAllText(Path.Combine(_busy, Safe(sid)), JsonSerializer.Serialize(new { start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), title }));
+    sealed class Mark { public long start { get; set; } public string title { get; set; } public string project { get; set; } public string path { get; set; } }
+    static Mark ReadMark(string f) { try { return JsonSerializer.Deserialize<Mark>(File.ReadAllText(f)); } catch { return null; } }
+
+    public void MarkBusy(string sid, string title, string project = null, string path = null)
+        => File.WriteAllText(Path.Combine(_busy, Safe(sid)), JsonSerializer.Serialize(new Mark { start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), title = title, project = project, path = path }));
+
+    /// <summary>진행 중 표시가 있으면 시작 시각은 그대로 두고 아직 살아 있다고 적음 (오래된 표시로 지워지지 않게)</summary>
+    public void KeepBusy(string sid, string title, string project = null, string path = null)
+    {
+        string f = Path.Combine(_busy, Safe(sid));
+        try { if (File.Exists(f)) { File.SetLastWriteTimeUtc(f, DateTime.UtcNow); return; } } catch { }
+        MarkBusy(sid, title, project, path);
+    }
 
     /// <summary>진행 중 표시를 지우고, 시작 시각을 돌려준다 (없으면 null)</summary>
     public DateTimeOffset? Finish(string sid)
     {
         string f = Path.Combine(_busy, Safe(sid));
         DateTimeOffset? at = null;
-        try { if (JsonNode.Parse(File.ReadAllText(f))?["start"]?.GetValue<long>() is long ms) at = DateTimeOffset.FromUnixTimeMilliseconds(ms); } catch { }
+        if (ReadMark(f) is { start: > 0 } m) at = DateTimeOffset.FromUnixTimeMilliseconds(m.start);
         try { File.Delete(f); } catch { }
         return at;
     }
 
-    /// <summary>다른 세션 중 아직 진행 중인 것 (오래된 표시는 지움)</summary>
-    public List<string> OthersBusy(string sid, int staleHours)
+    /// <summary>다른 세션 중 아직 진행 중인 것</summary>
+    public List<string> OthersBusy(string sid, int staleHours) => Busy(staleHours).Where(x => x.file != Safe(sid)).Select(x => x.mark?.title ?? x.file).ToList();
+
+    /// <summary>진행 중인 세션. 오래된 표시와, 사람이 멈췄거나 오류로 끝난 세션의 표시는 지움 (그때는 Stop 후크가 오지 않음)</summary>
+    List<(string file, Mark mark)> Busy(int staleHours)
     {
-        var list = new List<string>();
+        var list = new List<(string, Mark)>();
         foreach (var f in Directory.GetFiles(_busy))
         {
-            if (Path.GetFileName(f) == Safe(sid)) continue;
-            if (DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > TimeSpan.FromHours(staleHours)) { try { File.Delete(f); } catch { } continue; }
-            string title = null;
-            try { title = JsonNode.Parse(File.ReadAllText(f))?["title"]?.GetValue<string>(); } catch { }
-            list.Add(title ?? Path.GetFileName(f));
+            var m = ReadMark(f); var seen = File.GetLastWriteTimeUtc(f);
+            bool gone = DateTime.UtcNow - seen > TimeSpan.FromHours(staleHours);
+            try { gone |= m?.path is { Length: > 0 } p && File.GetLastWriteTimeUtc(p) > seen && Transcript.Ended(p); } catch { }
+            if (gone) { try { File.Delete(f); } catch { } continue; }
+            list.Add((Path.GetFileName(f), m));
         }
         return list;
     }
 
+    /// <summary>폰의 '지금 하는 일' (먼저 시작한 것부터 여덟)</summary>
+    public List<LiveItem> Live(Rules r, Ledger led) => Busy(r.StaleHours).Where(x => x.mark is { start: > 0 }).OrderBy(x => x.mark.start).Take(8).Select(x =>
+    {
+        var e = r.LabEstimate ? led.Typical(x.mark.project) : null;
+        return new LiveItem
+        {
+            Id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(x.file)))[..8].ToLowerInvariant(),
+            S = Composer.Cut(Composer.Clean(x.mark.title), 40), P = Composer.Cut(Composer.Clean(x.mark.project), 30), At = x.mark.start, Est = e?.half, Est2 = e?.most,
+        };
+    }).ToList();
+
     public void Queue(string sid, Alert a) => File.WriteAllText(Path.Combine(_done, Safe(sid) + "_" + a.Ts), a.ToJson());
 
+    /// <summary>TapDeck: 모아 둔 요약이 있는가</summary>
+    public bool HasQueue => Directory.EnumerateFileSystemEntries(_done).Any();
     public List<Alert> TakeQueue()
     {
         var list = new List<Alert>();
@@ -277,42 +454,93 @@ public sealed class Tracker
     }
 }
 
-/// <summary>후크 이벤트 → 보낼 알림 (0개 또는 1개)</summary>
+/// <summary>후크 이벤트 → 보낼 알림 (대개 0개 또는 1개)</summary>
 public static class Composer
 {
-    public static Alert OnHook(HookInput h, Rules r, Tracker tr)
+    public static List<Alert> OnHook(HookInput h, Rules r, Tracker tr, Ledger led)
     {
+        var list = new List<Alert>();
+        void Add(Alert a) { if (a != null) list.Add(a); }
+        string before = r.Live ? Key(tr.Live(r, led)) : null;
         switch (h.Event)
         {
             case "UserPromptSubmit":
-                tr.MarkBusy(h.SessionId, TitleOf(Transcript.Read(h.TranscriptPath), h.Cwd));
-                return null;
-            case "SessionEnd":
+                var t = Transcript.Read(h.TranscriptPath, false); string p = ProjectOf(t, h.Cwd);
+                if (r.For(p) == "all") tr.MarkBusy(h.SessionId, TitleOf(t, h.Cwd), p, h.TranscriptPath); else tr.Finish(h.SessionId);
+                break;
+            case "SessionEnd" or "Interrupt":
                 tr.Finish(h.SessionId);
-                return null;
-            case "Notification":
-                return OnNotification(h, r);
-            case "Stop":
-                return OnStop(h, r, tr);
-            case "PreToolUse":
-                return OnQuestionTool(h, r);
-            default:
-                return null;
+                Add(Drain(h.SessionId, r, tr, 0));   // 이 세션만 기다리던 요약이 있으면 지금
+                break;
+            case "Notification": Add(OnNotification(h, r)); break;
+            case "Stop": Add(OnStop(h, r, tr, led)); break;
+            case "StopFailure": Add(OnFailure(h, r, tr)); Add(Drain(h.SessionId, r, tr, 0)); break;
+            case "PreToolUse": Add(OnQuestionTool(h, r)); break;
         }
+        if (r.Live)
+        {
+            var live = tr.Live(r, led);
+            if (list.Count == 0 && Key(live) != before) list.Add(new Alert { Kind = "sync", Live = live });
+            else foreach (var a in list) a.Live = live;
+        }
+        foreach (var a in list) if (a.Kind is "done" or "all" or "sync" or "stop") a.Day = led.Day(DateTime.Now);
+        return list;
+    }
+    static string Key(List<LiveItem> l) => string.Join("|", l.Select(x => x.Id + x.At));
+
+    /// <summary>줄바꿈 말고는 보이지 않는 글자를 지움. 글의 방향을 뒤집는 글자가 섞이면 알림이 다른 말로 보일 수 있음</summary>
+    public static string Clean(string s)
+    {
+        if (s == null || !s.Any(Hidden)) return s;
+        return string.Concat(s.Select(c => c == '\t' ? ' ' : c).Where(c => !Hidden(c)));
+    }
+    static bool Hidden(char c) => c < ' ' && c != '\n' || c is >= '\x7f' and < '\xa0' or '\u061c' or '\u200b' or '\u200e' or '\u200f' or '\ufeff' or (>= '\u2028' and <= '\u202e') or (>= '\u2060' and <= '\u2069');
+    /// <summary>폰으로 나가기 전에 한 번: 모든 글에서 보이지 않는 글자를 빼고 지나치게 긴 제목을 줄임</summary>
+    public static Alert Tidy(Alert a)
+    {
+        a.Title = Cut(Clean(a.Title)?.Replace('\n', ' '), 160) ?? ""; a.Body = Clean(a.Body) ?? ""; a.How = Cut(Clean(a.How), 400); a.Ask = Clean(a.Ask); a.Detail = Clean(a.Detail);
+        a.Session = Cut(Clean(a.Session), 120); a.Project = Cut(Clean(a.Project), 80);
+        a.Options = a.Options?.Select(x => Cut(Clean(x), 80)).ToList(); a.Followups = a.Followups?.Select(x => Cut(Clean(x), 120)).ToList(); a.Files = a.Files?.Select(x => Cut(Clean(x), 80)).ToList();
+        return a;
+    }
+
+    /// <summary>API 오류 · 사용 한도로 턴이 끝남. 이때 Claude Code 는 Stop 이 아니라 StopFailure 를 부름</summary>
+    static Alert OnFailure(HookInput h, Rules r, Tracker tr)
+    {
+        tr.Finish(h.SessionId);
+        var t = Transcript.Read(h.TranscriptPath, false); string session = TitleOf(t, h.Cwd);
+        if (!r.StopAlerts || r.For(ProjectOf(t, h.Cwd)) == "off") return null;
+        string why = h.Error switch
+        {
+            "rate_limit" => Say.T("사용 한도에 걸려 멈췄습니다. 한도가 풀리면 이어서 시켜 주세요.", "Stopped at a usage limit. Ask Claude to continue when the limit resets."),
+            "authentication_failed" or "oauth_org_not_allowed" or "cloud_credential_error" => Say.T("로그인이 풀려 멈췄습니다. PC 에서 다시 로그인해 주세요.", "Stopped because the sign-in no longer works. Please sign in again on the PC."),
+            "billing_error" or "account_on_hold" => Say.T("계정 · 결제 문제로 멈췄습니다. PC 에서 확인해 주세요.", "Stopped by an account or billing problem. Please check on the PC."),
+            "max_output_tokens" => Say.T("답이 너무 길어 중간에 끊겼습니다. 이어서 하라고 해 주세요.", "The answer was too long and was cut off. Ask Claude to continue."),
+            "server_error" => Say.T("Claude 서버에 문제가 있어 멈췄습니다. 잠시 뒤 이어서 시켜 주세요.", "Stopped by a problem on Claude's servers. Ask Claude to continue in a while."),
+            _ => Say.T("오류로 멈췄습니다. PC 에서 확인해 주세요.", "Stopped by an error. Please check on the PC."),
+        };
+        return new Alert
+        {
+            Kind = "stop", Title = Say.T("⚠️ 중간에 멈췄어요 · ", "⚠️ Stopped midway · ") + session, Session = session, Project = ProjectOf(t, h.Cwd), Body = why,
+            How = r.IncludeContent && !string.IsNullOrWhiteSpace(h.LastMessage) ? Cut(Transcript.Plain(h.LastMessage), 200) : null,
+        };
     }
 
     static Alert OnNotification(HookInput h, Rules r)
     {
         if (!r.PermissionAlerts) return null;
         string msg = h.Message ?? "";
-        bool permission = h.NotificationType is "permission_prompt" or "elicitation_dialog" || msg.Contains("permission", StringComparison.OrdinalIgnoreCase);
-        if (!permission) return null;   // idle_prompt 등은 '작업 완료' 알림과 겹치므로 보내지 않음
-        var t = Transcript.Read(h.TranscriptPath);
+        bool permission = h.NotificationType is "permission_prompt" or "elicitation_dialog" or "elicitation_url_dialog" or "agent_needs_input" || msg.Contains("permission", StringComparison.OrdinalIgnoreCase);
+        bool stale = h.NotificationType == "quota_auto_resume_stale";
+        if (!permission && !stale) return null;   // idle_prompt 등은 '작업 완료' 알림과 겹치므로 보내지 않음
+        var t = Transcript.Read(h.TranscriptPath, false);
+        if (r.For(ProjectOf(t, h.Cwd)) == "off") return null;
         var m = Regex.Match(msg, @"permission to use (.+)$", RegexOptions.IgnoreCase);
-        string body = m.Success ? $"{m.Groups[1].Value.Trim()} 사용 허락을 기다리고 있습니다" : msg;
+        string body = stale ? Say.T("사용 한도가 풀렸습니다. PC 에서 Enter 를 누르면 이어서 합니다.", "The usage limit has reset. Press Enter on the PC to continue.")
+            : m.Success ? Say.T($"{m.Groups[1].Value.Trim()} 사용 허락을 기다리고 있습니다", $"Waiting for permission to use {m.Groups[1].Value.Trim()}") : Cut(msg, 500);
         return new Alert
         {
-            Kind = "input", Title = "⏳ 확인 필요 · " + TitleOf(t, h.Cwd), Body = r.IncludeContent ? body : "Claude 가 확인을 기다리고 있습니다",
+            Kind = "input", Title = Say.T("⏳ 확인 필요 · ", "⏳ Needs your OK · ") + TitleOf(t, h.Cwd), Body = r.IncludeContent || stale ? body : Say.T("Claude 가 확인을 기다리고 있습니다", "Claude is waiting for your OK"),
             Session = TitleOf(t, h.Cwd), Project = ProjectOf(t, h.Cwd),
         };
     }
@@ -325,54 +553,88 @@ public static class Composer
         {
             var list = qs.OfType<JsonObject>().ToList();
             if (list.Count == 0) return null;
-            ask = string.Join("\n", list.Select(q => q["question"]?.GetValue<string>()).Where(x => !string.IsNullOrEmpty(x)));
-            options = (list[0]["options"] as JsonArray)?.OfType<JsonObject>().Select(o => o["label"]?.GetValue<string>()).Where(x => x != null).Take(4).ToList();
+            ask = string.Join("\n", list.Select(q => Txt(q, "question")).Where(x => !string.IsNullOrEmpty(x)));
+            options = (list[0]["options"] as JsonArray)?.OfType<JsonObject>().Select(o => Txt(o, "label")).Where(x => x != null).Take(4).ToList();
         }
-        else if (h.ToolName == "ExitPlanMode") ask = "계획을 확인하고 승인해 주세요";
+        else if (h.ToolName == "ExitPlanMode") ask = Say.T("계획을 확인하고 승인해 주세요", "Please review and approve the plan");
         else return null;
-        var t = Transcript.Read(h.TranscriptPath);
+        var t = Transcript.Read(h.TranscriptPath, false);
+        if (r.For(ProjectOf(t, h.Cwd)) == "off") return null;
         string session = TitleOf(t, h.Cwd);
-        string plan = h.ToolName == "ExitPlanMode" ? h.ToolInput?["plan"]?.GetValue<string>() : null;
+        string plan = h.ToolName == "ExitPlanMode" ? Txt(h.ToolInput, "plan") : null;
         return new Alert
         {
-            Kind = "ask", Title = "❓ 답이 필요해요 · " + session, Session = session, Project = ProjectOf(t, h.Cwd),
-            Body = r.IncludeContent ? Cut(Transcript.Plain(ask), 500) : "Claude 가 답을 기다리고 있습니다",
-            Ask = r.IncludeContent ? Cut(Transcript.Plain(ask), 300) : "질문이 있습니다 (내용은 PC 에서 확인)",
+            Kind = "ask", Title = Say.T("❓ 답이 필요해요 · ", "❓ Needs your answer · ") + session, Session = session, Project = ProjectOf(t, h.Cwd),
+            Body = r.IncludeContent ? Cut(Transcript.Plain(ask), 500) : Say.T("Claude 가 답을 기다리고 있습니다", "Claude is waiting for your answer"),
+            Ask = r.IncludeContent ? Cut(Transcript.Plain(ask), 300) : Say.T("질문이 있습니다 (내용은 PC 에서 확인)", "There is a question (see it on the PC)"),
             Options = r.IncludeContent && options is { Count: > 0 } ? options : null,
             Detail = r.IncludeContent && plan != null ? Cut(Transcript.Plain(plan), 4000) : null,
         };
     }
 
-    static Alert OnStop(HookInput h, Rules r, Tracker tr)
+    static string Txt(JsonObject o, string k) => o?[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    static Alert OnStop(HookInput h, Rules r, Tracker tr, Ledger led)
     {
-        // transcript 가 아직 다 안 써졌을 수 있어 잠깐 기다렸다가 다시 읽는다
+        // transcript 가 아직 다 안 써졌을 수 있어 잠깐 기다렸다가 다시 읽는다 (마지막 답은 후크가 따로 주기도 함)
         var t = Transcript.Read(h.TranscriptPath);
-        for (int i = 0; i < 3 && !t.HasAssistant; i++) { Thread.Sleep(300); t = Transcript.Read(h.TranscriptPath); }
-        var startedAt = tr.Finish(h.SessionId) ?? t.Start;
+        for (int i = 0; i < 3 && !t.HasAssistant && h.LastMessage == null; i++) { Thread.Sleep(300); t = Transcript.Read(h.TranscriptPath); }
+        t.Use(h.LastMessage);
+        string project = ProjectOf(t, h.Cwd), rule = r.For(project);
+        // 턴은 끝났어도 뒤에서 도는 작업이 있으면 세션은 아직 진행 중이다. 그 작업이 끝나면 Claude 가 다시 깨어나고, 마지막 턴에서 알린다
+        bool working = h.Agents > 0;
+        DateTimeOffset? startedAt = t.Start;
+        if (working) { if (rule == "all") tr.KeepBusy(h.SessionId, TitleOf(t, h.Cwd), project, h.TranscriptPath); } else startedAt = tr.Finish(h.SessionId) ?? t.Start;
         int dur = startedAt is { } s ? (int)Math.Max(0, ((t.End ?? DateTimeOffset.UtcNow) - s).TotalSeconds) : 0;
         var a = FromTurn(t, h.Cwd, dur, r.IncludeContent);
         bool question = a.Ask != null || t.Blocked;
+        if (!working) led.Add(dur, project, a.Session, t.Files.Count, t.Commands);
+        if (rule == "off" || rule == "ask" && !question) return null;
 
         if (question)
         {
             // 답이 필요하면 다른 세션이 돌고 있어도 바로 알린다
             a.Kind = "ask";
-            a.Title = "❓ 답이 필요해요 · " + a.Session;
+            a.Title = Say.T("❓ 답이 필요해요 · ", "❓ Needs your answer · ") + a.Session;
             return a;
         }
         if (r.Mode == "each")
-            return dur >= r.MinSeconds || dur == 0 ? a : null;
+        {
+            if (dur < r.MinSeconds && dur != 0) return null;
+            return !working && tr.OthersBusy(h.SessionId, r.StaleHours).Count == 0 ? AllDone(a, r, h.Shells) : a;
+        }
+        if (working) return null;
 
         // all: 다른 세션이 아직 돌고 있으면 모아 두기만
         tr.Queue(h.SessionId, a);
-        var busy = tr.OthersBusy(h.SessionId, r.StaleHours);
-        if (busy.Count > 0) return null;
+        return Drain(h.SessionId, r, tr, h.Shells);
+    }
+
+    /// <summary>모아 둔 요약이 있고 이제 일하는 세션이 없으면 한 번에</summary>
+    static Alert Drain(string sid, Rules r, Tracker tr, int shells)
+    {
+        if (r.Mode == "each" || tr.OthersBusy(sid, r.StaleHours).Count > 0) return null;
         var done = tr.TakeQueue();
         if (done.Count == 0) return null;
         if (done.Max(x => x.Dur) < r.MinSeconds && done.All(x => x.Dur > 0)) return null;
-        if (done.Count == 1) return done[0];
-        return Merge(done);
+        return AllDone(done.Count == 1 ? done[0] : Merge(done), r, shells);
     }
+
+    /// <summary>TapDeck: 모아 둔 요약이 있는데 기다리던 세션이 끝나 버렸으면 (Esc 로 멈춤 · 오류 · 창을 닫음) 지금 보낼 알림. TapDeck 은 늘 켜져 있어 가끔 물어본다</summary>
+    public static Alert Waiting(Rules r, Tracker tr) => tr.HasQueue ? Drain("", r, tr, 0) : null;
+
+    /// <summary>남은 작업이 하나도 없을 때: 사용자가 정한 말을 제목으로, 원래 제목은 요약 첫 줄로</summary>
+    static Alert AllDone(Alert a, Rules r, int shells)
+    {
+        if (!r.AllDoneAlert) return a;
+        if (shells > 0) { a.How = (a.How == null ? "" : a.How + " · ") + Say.T($"뒤에서 명령 {shells}개가 아직 실행 중", $"{shells} command{(shells == 1 ? "" : "s")} still running in the background"); return a; }   // 다 끝났다고 말하지 않음
+        string was = a.Title;
+        a.Kind = "all"; a.Title = r.AllDoneTitle();
+        a.Body = r.IncludeContent ? Cut(was + (a.Body.Length > 0 ? "\n" + a.Body : ""), 700) : was;
+        return a;
+    }
+    /// <summary>지금 바로 보낼 '모두 끝났어요' 알림 (명령줄 done · 미리 보내 보기)</summary>
+    public static Alert AllDoneNow(Rules r, string body) => new() { Kind = "all", Title = r.AllDoneTitle(), Body = string.IsNullOrWhiteSpace(body) ? Say.T("진행 중인 작업이 없습니다", "Nothing is running right now") : Cut(body.Trim(), 700) };
 
     /// <summary>세션 하나가 끝났을 때의 알림</summary>
     public static Alert FromTurn(TurnInfo t, string cwd, int dur, bool content)
@@ -380,10 +642,10 @@ public static class Composer
         string session = TitleOf(t, cwd);
         var a = new Alert
         {
-            Kind = "done", Title = "✅ 작업 완료 · " + session, Session = session, Project = ProjectOf(t, cwd), Dur = dur,
+            Kind = "done", Title = Say.T("✅ 작업 완료 · ", "✅ Done · ") + session, Session = session, Project = ProjectOf(t, cwd), Dur = dur,
         };
         string recap = Transcript.Plain(t.Recap ?? FirstParagraph(t.LastText) ?? "");
-        a.Body = content ? Cut(recap.Length > 0 ? recap : "작업을 마쳤습니다", 600) : "작업을 마쳤습니다";
+        a.Body = content ? Cut(recap.Length > 0 ? recap : Say.T("작업을 마쳤습니다", "The work is finished"), 600) : Say.T("작업을 마쳤습니다", "The work is finished");
         if (content)
         {
             a.How = HowLine(dur, t);
@@ -393,7 +655,7 @@ public static class Composer
             a.Files = t.Files.Count > 0 ? t.Files.Take(20).ToList() : null;
             a.Detail = t.LastText is { } lt ? Cut(Transcript.Plain(lt), 4000) : null;
         }
-        else if (t.Ask != null) a.Ask = "질문이 있습니다 (내용은 PC 에서 확인)";
+        else if (t.Ask != null) a.Ask = Say.T("질문이 있습니다 (내용은 PC 에서 확인)", "There is a question (see it on the PC)");
         return a;
     }
 
@@ -407,12 +669,12 @@ public static class Composer
         {
             detail.Append("■ ").Append(d.Session).Append('\n').Append(d.Body).Append('\n');
             if (d.How != null) detail.Append(d.How).Append('\n');
-            if (d.Followups != null) detail.Append("후속 작업 제안: ").Append(string.Join(", ", d.Followups)).Append('\n');
+            if (d.Followups != null) detail.Append(Say.T("후속 작업 제안: ", "Suggested next: ")).Append(string.Join(", ", d.Followups)).Append('\n');
             detail.Append('\n');
         }
         return new Alert
         {
-            Kind = "all", Title = $"✅ 모든 작업 완료 · 세션 {done.Count}개", Body = sb.ToString().TrimEnd(),
+            Kind = "all", Title = Say.T($"✅ 모든 작업 완료 · 세션 {done.Count}개", $"✅ All done · {done.Count} sessions"), Body = sb.ToString().TrimEnd(),
             Detail = detail.ToString().TrimEnd(), Dur = done.Max(x => x.Dur),
             Followups = done.Where(d => d.Followups != null).SelectMany(d => d.Followups).Take(5).ToList() is { Count: > 0 } f ? f : null,
             Files = done.Where(d => d.Files != null).SelectMany(d => d.Files).Distinct().Take(20).ToList() is { Count: > 0 } fl ? fl : null,
@@ -423,13 +685,14 @@ public static class Composer
     {
         var parts = new List<string>();
         if (dur > 0) parts.Add("⏱ " + Duration(dur));
-        if (t.Files.Count > 0) parts.Add($"파일 {t.Files.Count}개 수정 ({string.Join(", ", t.Files.Take(3))}{(t.Files.Count > 3 ? " 외" : "")})");
-        if (t.Commands > 0) parts.Add($"명령 {t.Commands}번 실행");
-        if (t.Tools > 0 && parts.Count < 2) parts.Add($"도구 {t.Tools}번 사용");
+        if (t.Files.Count > 0) parts.Add(Say.T($"파일 {t.Files.Count}개 수정 ({string.Join(", ", t.Files.Take(3))}{(t.Files.Count > 3 ? " 외" : "")})", $"{t.Files.Count} file{(t.Files.Count == 1 ? "" : "s")} edited ({string.Join(", ", t.Files.Take(3))}{(t.Files.Count > 3 ? ", …" : "")})"));
+        if (t.Commands > 0) parts.Add(Say.T($"명령 {t.Commands}번 실행", $"{t.Commands} command{(t.Commands == 1 ? "" : "s")} run"));
+        if (t.Tools > 0 && parts.Count < 2) parts.Add(Say.T($"도구 {t.Tools}번 사용", $"{t.Tools} tool use{(t.Tools == 1 ? "" : "s")}"));
         return parts.Count > 0 ? string.Join(" · ", parts) : null;
     }
 
-    public static string Duration(int s) => s < 60 ? $"{s}초" : s < 3600 ? $"{s / 60}분 {s % 60}초" : $"{s / 3600}시간 {s % 3600 / 60}분";
+    public static string Duration(int s) => Say.En ? s < 60 ? $"{s}s" : s < 3600 ? $"{s / 60}m {s % 60}s" : s < 86400 ? $"{s / 3600}h {s % 3600 / 60}m" : $"{s / 86400}d {s % 86400 / 3600}h"
+        : s < 60 ? $"{s}초" : s < 3600 ? $"{s / 60}분 {s % 60}초" : s < 86400 ? $"{s / 3600}시간 {s % 3600 / 60}분" : $"{s / 86400}일 {s % 86400 / 3600}시간";
 
     public static string TitleOf(TurnInfo t, string cwd) => t.Title is { Length: > 0 } x ? x : ProjectOf(t, cwd) ?? "Claude Code";
     static string ProjectOf(TurnInfo t, string cwd)
@@ -498,7 +761,7 @@ public static class UsageWatch
         st.Last = u;
         if (r.UsageAlerts)
         {
-            foreach (var (key, w, name) in new[] { ("five", u.Five, "5시간"), ("week", u.Week, "주간") })
+            foreach (var (key, w, name) in new[] { ("five", u.Five, Say.T("5시간", "5-hour")), ("week", u.Week, Say.T("주간", "Weekly")) })
             {
                 if (w == null || w.Reset == 0) continue;
                 string k = key + ":" + w.Reset;
@@ -519,7 +782,7 @@ public static class UsageWatch
         if (changed)
         {
             st.SyncedFive = u.Five?.Reset ?? 0; st.SyncedWeek = u.Week?.Reset ?? 0;
-            if (res.Count == 0) res.Add(new Alert { Kind = "sync", Title = "사용량", Body = "", Usage = u });
+            if (res.Count == 0) res.Add(new Alert { Kind = "sync", Title = "", Body = "", Usage = u });
         }
         Save(stateDir, st);
         return res;
@@ -528,15 +791,16 @@ public static class UsageWatch
     static Alert Warn(string name, int level, UsageWindow w, UsageInfo u)
     {
         string icon = level >= 100 ? "⛔" : level >= 99 ? "⚠️" : level >= 90 ? "🔴" : "🟠";
-        string title = level >= 100 ? $"{icon} {name} 한도 도달 (100%)" : $"{icon} {name} 사용량 {Math.Floor(w.Pct)}%";
+        string title = level >= 100 ? Say.T($"{icon} {name} 한도 도달 (100%)", $"{icon} {name} limit reached (100%)") : Say.T($"{icon} {name} 사용량 {Math.Floor(w.Pct)}%", $"{icon} {name} usage {Math.Floor(w.Pct)}%");
         var reset = DateTimeOffset.FromUnixTimeSeconds(w.Reset).ToLocalTime();
         int left = (int)Math.Max(0, (reset - DateTimeOffset.Now).TotalSeconds);
-        string when = reset.Date == DateTime.Today ? reset.ToString("tt h:mm") : reset.ToString("M월 d일 (ddd) tt h:mm");
+        var ci = System.Globalization.CultureInfo.GetCultureInfo(Say.En ? "en-US" : "ko-KR");
+        string when = reset.Date == DateTime.Today ? reset.ToString(Say.En ? "h:mm tt" : "tt h:mm", ci) : reset.ToString(Say.En ? "ddd, MMM d, h:mm tt" : "M월 d일 (ddd) tt h:mm", ci);
         return new Alert
         {
             Kind = "usage", Title = title, Session = name,
-            Body = level >= 100 ? $"Claude 를 더 쓰려면 초기화를 기다려야 합니다. 초기화: {when} ({Composer.Duration(left)} 뒤)"
-                                : $"초기화까지 {Composer.Duration(left)} ({when})",
+            Body = level >= 100 ? Say.T($"Claude 를 더 쓰려면 초기화를 기다려야 합니다. 초기화: {when} ({Composer.Duration(left)} 뒤)", $"Claude is available again after the reset: {when} (in {Composer.Duration(left)})")
+                                : Say.T($"초기화까지 {Composer.Duration(left)} ({when})", $"Resets in {Composer.Duration(left)} ({when})"),
             How = Line(u), Usage = u,
         };
     }
@@ -545,8 +809,8 @@ public static class UsageWatch
     {
         if (u == null) return null;
         var p = new List<string>();
-        if (u.Five != null) p.Add($"5시간 {Math.Floor(u.Five.Pct)}%");
-        if (u.Week != null) p.Add($"주간 {Math.Floor(u.Week.Pct)}%");
+        if (u.Five != null) p.Add(Say.T("5시간", "5-hour") + $" {Math.Floor(u.Five.Pct)}%");
+        if (u.Week != null) p.Add(Say.T("주간", "Weekly") + $" {Math.Floor(u.Week.Pct)}%");
         return string.Join(" · ", p);
     }
 

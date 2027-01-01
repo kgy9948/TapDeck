@@ -51,6 +51,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import com.pclink.companion.net.Safe
 import org.json.JSONObject
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -300,7 +301,7 @@ fun StreamView(
             val q = if (target.hwnd != 0L) "hwnd=${target.hwnd}" else "monitor=${target.monitor}"
             ws = PcClient.webSocket("/ws/screen?$q&w=$w&fps=$fps&kbps=$kbps", object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    val o = JSONObject(text)
+                    val o = Safe.obj(text)
                     if (o.optString("type") == "info") {
                         var ok: Boolean
                         synchronized(lock) {

@@ -85,7 +85,7 @@ object RelayWire {
         JSONObject().put("m", method).put("p", path).apply { if (body != null) put("b", body) }.toString().toByteArray()
     /** (코드, 본문) — 코드 0 = 폰에서 PC 에 못 닿음 / 폰에 PC 가 없음 */
     fun response(bytes: ByteArray): Pair<Int, String> {
-        val o = JSONObject(String(bytes))
+        val o = Safe.obj(String(bytes))
         return o.optInt("c") to o.optString("b")
     }
 }

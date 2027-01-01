@@ -193,13 +193,13 @@ namespace PcLink
   </Settings>
   <Actions Context=""Author""><Exec><Command>{E(exe)}</Command><Arguments>{E(args)}</Arguments><WorkingDirectory>{E(Path.GetDirectoryName(exe))}</WorkingDirectory></Exec></Actions>
 </Task>";
-            string f = Path.Combine(Path.GetTempPath(), "startup_task_" + Guid.NewGuid().ToString("N") + ".xml");
+            string dir = UpdateCheck.MakeFolder("TapDeck-task-" + Guid.NewGuid().ToString("N")[..12]), f = Path.Combine(dir, "task.xml");   // 관리자 권한일 때는 다른 프로그램이 바꿀 수 없는 폴더
             try
             {
                 File.WriteAllText(f, xml, Encoding.Unicode);
                 return Run("schtasks.exe", $"/Create /F /TN \"{name}\" /XML \"{f}\"");
             }
-            finally { try { File.Delete(f); } catch { } }
+            finally { try { Directory.Delete(dir, true); } catch { } }
         }
 
         /// <summary>
@@ -211,7 +211,7 @@ namespace PcLink
             if (!args.Contains("--elevate") || IsAdmin) return false;
             try
             {
-                string rest = string.Join(" ", args.Where(x => x != "--elevate").Select(x => x.Contains(' ') ? "\"" + x + "\"" : x));
+                string rest = string.Join(" ", args.Where(x => x != "--elevate").Select(NowKit.Renamed.Quote));
                 Process.Start(new ProcessStartInfo(exe, rest) { UseShellExecute = true, Verb = "runas" });
                 return true;
             }

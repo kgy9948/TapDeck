@@ -247,5 +247,65 @@ bool Back(JsonNode b) { var d = b; for (int i = 0; i < 20; i++) { var c = DeckDi
     File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "pair-vector.txt"), Convert.ToHexString(Secure.Hash(System.Text.Encoding.UTF8.GetBytes("a"), System.Text.Encoding.UTF8.GetBytes("한글"))));
 }
 
+// ── Claude Code 알림 (ClaNotiCore.cs, PingMen 과 같은 코드) ──
+{
+    string dir = Path.Combine(Path.GetTempPath(), "decktests-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir); var r = new ClaNotiNow.Core.Rules { AllDoneAlert = false, StopAlerts = false, MinSeconds = 0 }; var led = new ClaNotiNow.Core.Ledger(dir);
+    try
+    {
+        string Log(string n, params string[] l) { string f = Path.Combine(dir, n + ".jsonl"); File.WriteAllLines(f, l); return f; }
+        string User(string t) => new JsonObject { ["type"] = "user", ["cwd"] = @"C:\work\shop", ["timestamp"] = "2027-01-02T00:00:00Z", ["message"] = new JsonObject { ["content"] = t } }.ToJsonString();
+        string Says(string t) => new JsonObject { ["type"] = "assistant", ["timestamp"] = "2027-01-02T00:05:00Z", ["message"] = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = t }) } }.ToJsonString();
+        ClaNotiNow.Core.HookInput H(string ev, string sid, string path, string more = "") => ClaNotiNow.Core.HookInput.Parse("{\"hook_event_name\":\"" + ev + "\",\"session_id\":\"" + sid + "\",\"cwd\":\"C:\\\\work\\\\shop\",\"transcript_path\":" + System.Text.Json.JsonSerializer.Serialize(path) + more + "}");
+        List<ClaNotiNow.Core.Alert> Do(ClaNotiNow.Core.HookInput h, ClaNotiNow.Core.Tracker t) => ClaNotiNow.Core.Composer.OnHook(h, r, t, led);
+        ClaNotiNow.Core.Tracker New(string n) => new(Path.Combine(dir, n));
+        string a = Log("a", User("go"), Says("Fixed the cart.")), b = Log("b", User("go"), Says("working"));
+
+        var t1 = New("s1"); Do(H("UserPromptSubmit", "a", a), t1); Do(H("UserPromptSubmit", "b", b), t1); Eq(Do(H("Stop", "a", a), t1).Count, 0, "waits for the other session"); Ok(ClaNotiNow.Core.Composer.Waiting(r, t1) == null, "still working");
+        // b 를 Esc 로 멈춤: 후크는 오지 않고 기록에만 남는다
+        File.AppendAllLines(b, new[] { User("[Request interrupted by user]") }); File.SetLastWriteTimeUtc(b, DateTime.UtcNow.AddSeconds(5)); var late = ClaNotiNow.Core.Composer.Waiting(r, t1); Ok(late?.Body == "Fixed the cart.", "interrupted session no longer holds the alert back: " + late?.Body); Ok(ClaNotiNow.Core.Composer.Waiting(r, t1) == null, "told once");
+        var t2 = New("s2"); Do(H("UserPromptSubmit", "a", a), t2); Do(H("UserPromptSubmit", "c", Log("c", User("go"))), t2); Do(H("Stop", "a", a), t2); File.AppendAllLines(Path.Combine(dir, "c.jsonl"), new[] { """{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error"}]}}""" }); File.SetLastWriteTimeUtc(Path.Combine(dir, "c.jsonl"), DateTime.UtcNow.AddSeconds(5)); Ok(ClaNotiNow.Core.Composer.Waiting(r, t2) != null, "session ended by an error");
+        var t3 = New("s3"); Do(H("UserPromptSubmit", "a", a), t3); string d3 = Log("d", User("go")); Do(H("UserPromptSubmit", "d", d3), t3); Eq(Do(H("Stop", "a", a), t3).Count, 0, "waits"); Eq(Do(H("SessionEnd", "d", d3), t3).Count, 1, "closing the last session tells what was waiting");
+        var t4 = New("s4"); Do(H("UserPromptSubmit", "a", a), t4); Eq(Do(H("Stop", "a", a, ",\"background_tasks\":[{\"agent_type\":\"x\",\"status\":\"running\"}]"), t4).Count, 0, "agents still working"); Eq(Do(H("Stop", "a", a), t4).Count, 1, "told when they are through");
+
+        // 이상한 것 · 긴 것 · 숨은 글자
+        string odd = Log("odd", new string('[', 100000), "{\"type\":5,\"message\":\"x\"}", "{\"type\":\"user\",\"isMeta\":\"yes\",\"message\":[1]}", User("go"), Says(new string('b', 300000) + "\n" + new string('[', 40000) + "\n\u202egnp.exe\u202c really?")); var sw = System.Diagnostics.Stopwatch.StartNew();
+        var q = Do(H("Stop", "o", odd), New("s5")).Single(); ClaNotiNow.Core.Composer.Tidy(q); Eq(q.Kind, "ask", "question at the end of a long answer"); Ok(q.ToJson().Length < 20000, "short enough for a notification: " + q.ToJson().Length); Ok(!q.ToJson().Contains('\u202e') && !q.ToJson().Contains("202e"), "no hidden letters"); Ok(sw.ElapsedMilliseconds < 5000, "not slow: " + sw.ElapsedMilliseconds);
+        var tool = Do(H("PreToolUse", "x", a, ",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":5,\"options\":[{\"label\":{}}]},{\"question\":\"Which?\"}]}"), New("s6")).Single(); Eq(tool.Ask, "Which?", "odd question tool");
+        try { ClaNotiNow.Core.HookInput.Parse(new string('[', 200000)); Ok(false, "nested"); } catch (Exception) { Ok(true, "nested"); }
+        // 큰 기록을 통째로 올리지 않는다
+        string big = Path.Combine(dir, "big.jsonl"); using (var w = new StreamWriter(big)) { string fill = Says(new string('x', 20000)); for (int i = 0; i < 4000; i++) w.WriteLine(fill); w.WriteLine(User("go")); w.WriteLine(Says("Big one done.")); }
+        long m0 = GC.GetAllocatedBytesForCurrentThread(); var info = ClaNotiNow.Core.Transcript.Read(big); long used = GC.GetAllocatedBytesForCurrentThread() - m0; Eq(info.LastText, "Big one done.", "80 MB transcript"); Ok(used < 8 << 20, "memory " + used / 1024 + " KB");
+
+        foreach (var (p, ok) in new[] { (@"C:\Users\me\.claude\projects\x\a.jsonl", true), ("C:/x/a.jsonl", true), (@"\\server\share\a.jsonl", false), (@"\\?\C:\a.jsonl", false), (@"C:\a.txt", false), ("a.jsonl", false), (@"C:\a.jsonl:x.jsonl", false), (null, false) }) Eq(ClaNotiNowLab.LocalTranscript(p), ok, "transcript " + p);
+        ClaNotiNow.Core.Say.En = true; try { Eq(Do(H("Stop", "a", a), New("s7")).Single().Title, "✅ Done · shop", "English"); } finally { ClaNotiNow.Core.Say.En = false; }
+        Eq(PcLink.Extras.SafeName("photo\u202egpj.exe"), "photogpj.exe", "hidden letters in a file name");
+
+        // 후크 설치: 이상한 항목이 섞인 설정도 그대로 두고 더하기 · 빼기
+        string st = Path.Combine(dir, "settings.json"); Environment.SetEnvironmentVariable("CLANOTINOW_CLAUDE_SETTINGS", st); File.WriteAllText(st, """{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]},7,{"hooks":[{"command":5}]}]}}""");
+        ClaNotiNow.HookSetup.Install("curl deck-claude", "deck-claude", "curl deck-claude s"); Eq(ClaNotiNow.HookSetup.Installed("deck-claude"), 5, "hooks"); Eq(ClaNotiNow.HookSetup.StatusLine("deck-claude"), "ours", "status line"); ClaNotiNow.HookSetup.Uninstall("deck-claude"); var left = J(File.ReadAllText(st)); Eq(left["hooks"]["Stop"].AsArray().Count, 3, "others stay"); Ok(left["statusLine"] == null && (string)left["model"] == "x" && left["hooks"].AsObject().Count == 1, "clean again");
+    }
+    finally { Environment.SetEnvironmentVariable("CLANOTINOW_CLAUDE_SETTINGS", null); Directory.Delete(dir, true); }
+}
+
+// ── FFmpeg 은 확인 값이 맞을 때만 ──
+{
+    string dir = Path.Combine(Path.GetTempPath(), "decktests-" + Guid.NewGuid().ToString("N")), exe = Path.Combine(dir, "ffmpeg.exe"); Directory.CreateDirectory(dir); File.WriteAllText(exe, "old");
+    var m = new MemoryStream(); using (var z = new System.IO.Compression.ZipArchive(m, System.IO.Compression.ZipArchiveMode.Create, true)) foreach (var n in new[] { "b/bin/ffmpeg.exe", "../../evil.exe" }) using (var w = new StreamWriter(z.CreateEntry(n).Open())) w.Write("new");
+    string sum = new string('a', 64), real = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(m.ToArray())); int asked = 0;
+    FfmpegSetup.NetForTest = () => new Net(u => u.EndsWith(".sha256") ? System.Text.Encoding.UTF8.GetBytes(new string('b', 64) + "  other.zip\n" + sum + "  ffmpeg-master-latest-win64-gpl.zip\n") : asked++ >= 0 ? m.ToArray() : null);
+    async Task<string> Get() { try { await FfmpegSetup.Download(null, dir); return "ok"; } catch (IOException ex) { return ex.Message; } }
+    try
+    {
+        Ok((await Get()).Contains("올라온 것과 달라"), "wrong sum"); Eq(asked, 2, "tried once more"); Eq(File.ReadAllText(exe), "old", "old one stays"); sum = ""; Ok((await Get()).Contains("확인할 값"), "no sum"); Eq(asked, 2, "not even downloaded");
+        sum = real; Eq(await Get(), "ok", "right sum"); Eq(File.ReadAllText(exe), "new", "replaced"); Eq(Directory.GetFileSystemEntries(dir).Length, 1, "nothing left behind");
+    }
+    finally { FfmpegSetup.NetForTest = null; Directory.Delete(dir, true); }
+}
+
 Console.WriteLine($"{good} ok, {bad} failed");
 return bad == 0 ? 0 : 1;
+
+sealed class Net(Func<string, byte[]> give) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage q, CancellationToken ct) => Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(give(q.RequestUri.ToString())) });
+}

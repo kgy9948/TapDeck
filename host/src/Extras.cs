@@ -74,9 +74,9 @@ public static class Extras
     public static string Inbox { get { var d = string.IsNullOrWhiteSpace(Program.Cfg.ReceiveDir) ? Path.Combine(Docs, "받은 파일") : Program.Cfg.ReceiveDir; Directory.CreateDirectory(d); return d; } }
     public static string Outbox { get { var d = Path.Combine(Docs, "보낼 파일"); Directory.CreateDirectory(d); return d; } }
 
-    static string SafeName(string name)
+    public static string SafeName(string name)
     {
-        name = Path.GetFileName(name ?? "file");
+        name = Path.GetFileName(ClaNotiNow.Core.Composer.Clean(name ?? "file"));   // 'exe.gpj' 를 거꾸로 보이게 하는 숨은 글자도 뺀다
         foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         name = name.Trim().TrimEnd('.');
         if (name.Length > 180) { string x = Path.GetExtension(name); if (x.Length > 20) x = ""; name = name[..(180 - x.Length)].TrimEnd() + x; }   // Windows 의 이름 길이

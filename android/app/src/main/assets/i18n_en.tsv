@@ -3914,3 +3914,8 @@ PC 의 TapDeck 이 예전 버전이라 이 덱이 하는 일을 미리 볼 수 �
 볼륨 · 마이크 · 출력 장치 · 타이머처럼 되돌릴 수 있는 버튼을 누르면 잠깐 [되돌리기] 가 나옵니다. PC 1.10 부터 됩니다.	After a button that can be taken back, such as volume, microphone, output device or timer, [Undo] shows for a moment. Needs 1.10 on the PC.
 타이머 시작 전	timer not started
 소리 재생: {0}	Play sound: {0}
+답이 올바르지 않습니다	The answer is not valid
+답이 너무 깁니다	The answer is too long
+테스트	Test
+선택지	Choices
+후속 작업 제안	Suggested next

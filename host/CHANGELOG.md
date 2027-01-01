@@ -1,5 +1,35 @@
 # TapDeck 변경 내역
 
+## 1.10.1 (2027-01-02) — 놓치지 않는 Claude 알림 · Claude alerts that arrive
+**Claude Code 알림 (실험실)** — PingMen 1.10 에서 고친 것을 가져왔습니다.
+- **폰이 꺼져 있거나 연결이 끊긴 동안 온 알림**이 사라지지 않습니다. 하루까지 가지고 있다가 다시 이어지면 받고, 받은 것은 두 번 울리지 않습니다. PC 의 TapDeck 을 다시 켜도 남아 있습니다.
+- Esc 로 멈추거나 오류로 끝난 세션 때문에 **'작업 완료' 알림이 몇 시간씩 늦던 것**을 고쳤습니다. 뒤에서 에이전트가 아직 일하고 있으면 끝날 때까지 기다립니다.
+- 질문이나 제목이 아주 길어도 알림이 뜨고, 글의 방향을 뒤집는 숨은 글자는 지웁니다.
+- 긴 대화에서 알림 하나를 만들 때 쓰는 메모리를 크게 줄였습니다.
+- 언어를 영어로 하면 알림도 영어로 나옵니다.
+
+**더 안전하게**
+- 같은 네트워크의 다른 기기나 받은 덱 파일이 이상한 내용을 보내도 폰과 시계 앱이 꺼지지 않습니다.
+- 앱 안에서 받는 FFmpeg 은 올린 곳의 확인 값(SHA-256)과 같을 때만 씁니다. 받기 전에 빈 공간을 봅니다.
+- 기기 이름과 받은 파일 이름에 든 숨은 글자를 지웁니다.
+- 다른 앱이 '공유'로 넘긴 파일을 더 꼼꼼히 확인합니다.
+- 클립 미리 보기가 윈도우 드라이브를 채우지 않도록 크기를 제한합니다.
+
+---
+**Claude Code alerts (Labs)**, with the repairs made in PingMen 1.10.
+- **Alerts that came while the phone was off or not connected** are no longer lost. They are kept for a day and arrive when the connection is back, each of them once. They also survive a restart of TapDeck on the PC.
+- Sessions stopped with Esc or ended by an error **no longer hold back the "done" alert** for hours. If agents are still working in the background, TapDeck waits until they are through.
+- Alerts with a very long question or title now appear, and hidden characters that reverse text are removed.
+- Making an alert from a long conversation takes far less memory.
+- Alerts are in English when the language is English.
+
+**Safer**
+- Odd data from another device on the network or from a deck file can no longer close the phone or watch app.
+- FFmpeg downloaded in the app is used only if it matches the SHA-256 published with it. Free space is checked first.
+- Hidden characters in device names and names of received files are removed.
+- Files shared from other apps are checked more carefully.
+- Clip previews are limited in size, so they do not fill the Windows drive.
+
 ## 1.10.0 (2027-01-01) — 방금 누른 것 되돌리기 · 암호화 연결 · Take a press back, encrypted connection
 - **방금 누른 것 되돌리기**: 덱에서 볼륨 · 마이크 · 앱 소리 · 출력 장치 · 창 · 타이머를 잘못 눌렀으면 잠깐 나오는 [되돌리기] 를 누르세요. 누르기 바로 전으로 돌아갑니다. 다이얼과 슬라이더는 이어서 돌린 것을 한 번에 되돌리고, PC 끄기는 꺼지기 전 5초 안에 취소합니다. 글자 입력 · 단축키 · 명령처럼 되돌릴 수 없는 것에는 나오지 않습니다.
 - **누름 기록**: 어느 기기에서 무엇을 눌렀고 잘 됐는지 PC 와 폰에서 봅니다. 저장하지 않으며 입력한 글자와 명령 내용은 적지 않습니다. PC 에서 끌 수 있습니다.

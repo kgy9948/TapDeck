@@ -16,6 +16,7 @@ import com.pclink.companion.net.PcClient
 import com.pclink.companion.net.VersionMatch
 import kotlinx.coroutines.delay
 import org.json.JSONArray
+import com.pclink.companion.net.Safe
 import org.json.JSONObject
 
 /** 버튼의 실제 상태와 화면 조각. 그런 버튼이 화면에 있고 앱이 앞에 있는 동안만 PC 에 묻는다 */
@@ -108,7 +109,7 @@ fun DeckLivePoller(buttons: List<JSONObject>) {
                             200 -> BitmapFactory.decodeByteArray(r.bytes, 0, r.bytes.size)?.let { DeckLive.pieces[id] = it.asImageBitmap(); have[id] = r.head.orEmpty(); DeckLive.pieceErr.remove(id) }
                             204 -> DeckLive.pieceErr.remove(id)
                             404 -> DeckLive.noteMissing()
-                            else -> DeckLive.pieceErr[id] = try { JSONObject(String(r.bytes)).optString("error") } catch (_: Exception) { "HTTP ${r.code}" }
+                            else -> DeckLive.pieceErr[id] = try { Safe.obj(String(r.bytes)).optString("error") } catch (_: Exception) { "HTTP ${r.code}" }
                         }
                     } catch (_: java.io.IOException) { DeckLive.pieceErr[id] = "PC 연결이 끊겼습니다" } catch (_: ApiException) {}
                     due[id] = System.currentTimeMillis() + ResLimit.poll((spec.optDouble("sec", 2.0).coerceIn(0.5, 60.0) * 1000).toLong())

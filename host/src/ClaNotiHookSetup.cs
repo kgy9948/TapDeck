@@ -1,4 +1,4 @@
-// ClaNotiNow 의 pc/src/HookSetup.cs 그대로 (github.com/kgy9948/ClaNotiNow). 고칠 때는 양쪽 같이
+// PingMen(옛 ClaNotiNow) 의 pc/src/HookSetup.cs 그대로 (github.com/kgy9948/PingMen). 고칠 때는 양쪽 같이
 // Claude Code 후크 설치 · 제거 (~/.claude/settings.json)
 // 다른 설정 · 다른 후크는 건드리지 않고, 명령에 표시(marker)가 들어 있는 항목만 더하거나 뺀다. 바꾸기 전에 백업을 남긴다.
 using System.Text.Json;
@@ -9,19 +9,26 @@ namespace ClaNotiNow;
 public static class HookSetup
 {
     public static readonly string[] Events = { "Stop", "UserPromptSubmit", "Notification", "SessionEnd", "PreToolUse" };
+    /// <summary>오류로 멈췄을 때 · 사람이 멈췄을 때. 없어도 '연결됨'이고, 규칙 '중간에 멈췄을 때'를 켜면 함께 건다 (Claude Code 2.1.101 이상)</summary>
+    public static readonly string[] Extra = { "StopFailure", "Interrupt" };
     /// <summary>PreToolUse 는 질문 · 계획 승인 도구에만 (다른 도구마다 실행되지 않게)</summary>
     static string MatcherOf(string e) => e == "PreToolUse" ? "AskUserQuestion|ExitPlanMode" : null;
+
+    /// <summary>marker 가 들어 있는 명령인가</summary>
+    static bool Ours(string command, string marker) => command != null && command.Contains(marker, StringComparison.OrdinalIgnoreCase);
 
     public static string SettingsPath =>
         Environment.GetEnvironmentVariable("CLANOTINOW_CLAUDE_SETTINGS") is { Length: > 0 } p ? p
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "settings.json");
 
     /// <summary>marker 가 들어 있는 후크가 몇 개 이벤트에 걸려 있는지</summary>
-    public static int Installed(string marker)
+    public static int Installed(string marker) => Count(marker, Events);
+    public static bool HasExtra(string marker) => Count(marker, Extra) == Extra.Length;
+    static int Count(string marker, string[] events)
     {
         var root = LoadRoot();
         if (root?["hooks"] is not JsonObject hooks) return 0;
-        return Events.Count(e => hooks[e] is JsonArray arr && arr.OfType<JsonObject>().Any(m => Has(m, marker)));
+        return events.Count(e => hooks[e] is JsonArray arr && arr.OfType<JsonObject>().Any(m => Has(m, marker)));
     }
 
     public static string InstalledCommand(string marker)
@@ -31,20 +38,21 @@ public static class HookSetup
         foreach (var m in arr.OfType<JsonObject>())
             if (m["hooks"] is JsonArray hs)
                 foreach (var h in hs.OfType<JsonObject>())
-                    if (h["command"]?.GetValue<string>() is { } c && c.Contains(marker, StringComparison.OrdinalIgnoreCase)) return c;
+                    if (Cmd(h) is { } c && Ours(c, marker)) return c;
         return null;
     }
 
     /// <summary>후크 설치 (이미 있으면 명령만 새로 바꿈). 돌려주는 값: 백업 파일 경로</summary>
-    public static string Install(string command, string marker, string statusCommand = null, int timeoutSec = 20)
+    public static string Install(string command, string marker, string statusCommand = null, int timeoutSec = 20, bool extra = false)
     {
         var root = LoadRoot() ?? new JsonObject();
         string backup = Backup();
         var hooks = root["hooks"] as JsonObject;
         if (hooks == null) { hooks = new JsonObject(); root["hooks"] = hooks; }
-        foreach (var e in Events)
+        foreach (var e in Events.Concat(Extra))
         {
             var arr = hooks[e] as JsonArray;
+            if (!extra && Extra.Contains(e)) { if (arr != null) { RemoveOurs(arr, marker); if (arr.Count == 0) hooks.Remove(e); } continue; }
             if (arr == null) { arr = new JsonArray(); hooks[e] = arr; }
             RemoveOurs(arr, marker);
             var m = new JsonObject();
@@ -71,7 +79,7 @@ public static class HookSetup
     static string StatusOf(JsonObject root, string marker)
     {
         if (root?["statusLine"] is not JsonObject sl) return "none";
-        return sl["command"]?.GetValue<string>()?.Contains(marker, StringComparison.OrdinalIgnoreCase) == true ? "ours" : "other";
+        return Ours(Cmd(sl), marker) ? "ours" : "other";
     }
 
     public static string Uninstall(string marker)
@@ -80,7 +88,7 @@ public static class HookSetup
         if (root == null) return null;
         string backup = Backup();
         var hooks = root["hooks"] as JsonObject ?? new JsonObject();
-        foreach (var e in Events)
+        foreach (var e in Events.Concat(Extra))
         {
             if (hooks[e] is not JsonArray arr) continue;
             RemoveOurs(arr, marker);
@@ -93,7 +101,8 @@ public static class HookSetup
     }
 
     static bool Has(JsonObject matcher, string marker) =>
-        matcher["hooks"] is JsonArray hs && hs.OfType<JsonObject>().Any(h => h["command"]?.GetValue<string>()?.Contains(marker, StringComparison.OrdinalIgnoreCase) == true);
+        matcher["hooks"] is JsonArray hs && hs.OfType<JsonObject>().Any(h => Ours(Cmd(h), marker));
+    static string Cmd(JsonNode o) => (o as JsonObject)?["command"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     static void RemoveOurs(JsonArray arr, string marker)
     {
@@ -101,7 +110,7 @@ public static class HookSetup
         {
             if (arr[i] is not JsonObject m || m["hooks"] is not JsonArray hs) continue;
             for (int j = hs.Count - 1; j >= 0; j--)
-                if (hs[j]?["command"]?.GetValue<string>()?.Contains(marker, StringComparison.OrdinalIgnoreCase) == true) hs.RemoveAt(j);
+                if (Ours(Cmd(hs[j]), marker)) hs.RemoveAt(j);
             if (hs.Count == 0) arr.RemoveAt(i);
         }
     }
@@ -113,7 +122,7 @@ public static class HookSetup
         if (string.IsNullOrWhiteSpace(text)) return new JsonObject();
         // 형식이 깨진 설정 파일은 덮어쓰지 않는다 (예외를 그대로 올림)
         return JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
-            ?? throw new FormatException("settings.json 이 JSON 객체가 아닙니다");
+            ?? throw new FormatException(Core.Say.T("settings.json 을 읽을 수 없습니다 (형식이 다름)", "settings.json has an unexpected format"));
     }
 
     static string Backup()
@@ -128,7 +137,7 @@ public static class HookSetup
     {
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
         string tmp = SettingsPath + ".tmp";
-        File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+        using (var f = File.Create(tmp)) { f.Write(new System.Text.UTF8Encoding(false).GetBytes(root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))); f.Flush(true); }   // 쓰다가 꺼져도 Claude 의 설정이 비지 않게
         File.Move(tmp, SettingsPath, true);
     }
 }

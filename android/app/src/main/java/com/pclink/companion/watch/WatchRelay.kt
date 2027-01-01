@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import com.pclink.companion.net.Safe
 import org.json.JSONObject
 
 /**
@@ -44,7 +45,7 @@ object WatchRelay {
         return when (method) {
             "GET" -> p in getOk
             "POST" -> p in postOk || p.startsWith("/api/deck/run/") || p.startsWith("/api/media/") && p.count { it == '/' } == 3 ||
-                p == "/api/action" && runCatching { JSONObject(body ?: "").optString("type") == "replay" }.getOrDefault(false)
+                p == "/api/action" && runCatching { Safe.obj(body ?: "").optString("type") == "replay" }.getOrDefault(false)
             else -> false
         }
     }
@@ -65,13 +66,13 @@ object WatchRelay {
         JSONObject().put("c", code).put("b", body).apply { if (kind != null) put("k", kind) }.toString().toByteArray()
 
     suspend fun handle(ctx: Context, bytes: ByteArray): ByteArray {
-        val req = try { JSONObject(String(bytes)) } catch (_: Exception) { return reply(400, """{"error":"bad request"}""") }
+        val req = try { Safe.obj(String(bytes)) } catch (_: Exception) { return reply(400, """{"error":"bad request"}""") }
         val method = req.optString("m", "GET"); val path = req.optString("p"); val body = if (req.has("b")) req.optString("b") else null
         if (!allowed(method, path, body)) return reply(403, JSONObject().put("error", "시계에서 쓸 수 없는 기능: $path").toString())
         synchronized(this) { if (!inited || PcClient.host == null) { PcClient.init(ctx); inited = true } }
         if (PcClient.host == null) return reply(0, "폰/태블릿의 TapDeck 앱에서 먼저 PC 를 페어링하세요 (Pair a PC in the TapDeck phone app first)", "nopc")
         return try {
-            val text = if (method == "GET") PcClient.get(path) else PcClient.post(path, body?.takeIf { it.isNotBlank() }?.let { JSONObject(it) }).toString()
+            val text = if (method == "GET") PcClient.get(path) else PcClient.post(path, body?.takeIf { it.isNotBlank() }?.let { Safe.obj(it) }).toString()
             reply(200, if (path.substringBefore('?') == "/api/deck") slimDeck(text) else text)
         } catch (e: ApiException) {
             if (e.code == 0) reply(0, e.message ?: "", "pc") else reply(e.code, JSONObject().put("error", e.message ?: "HTTP ${e.code}").toString())

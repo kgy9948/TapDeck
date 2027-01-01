@@ -11,6 +11,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import com.pclink.companion.net.Safe
 import org.json.JSONObject
 
 /**
@@ -31,7 +32,7 @@ object PcAudio {
         on = true; status = "연결 중…"
         ws = PcClient.webSocket("/ws/audio", object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val o = JSONObject(text)
+                val o = Safe.obj(text)
                 if (o.optString("type") != "info") return
                 val rate = o.optInt("rate", 48000); val ch = o.optInt("channels", 2)
                 val mask = if (ch == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO

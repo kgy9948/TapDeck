@@ -100,7 +100,7 @@ object PcClient {
     private fun probeAddrs(address: String, h: SavedHost): List<String>? = try {
         probeHttp.newCall(Request.Builder().url("${h.baseAt(address)}/api/hello").build()).execute().use { r ->
             if (!r.isSuccessful) null
-            else JSONObject(r.body?.string() ?: "{}").let { o -> if (o.optString("id") == h.id) { if (h.fp.isEmpty() && o.optBoolean("tls")) secure(h, address); addrsOf(o) } else null }
+            else Safe.obj(Safe.text(r.body, Safe.SMALL).ifBlank { "{}" }).let { o -> if (o.optString("id") == h.id) { if (h.fp.isEmpty() && o.optBoolean("tls")) secure(h, address); addrsOf(o) } else null }
         }
     } catch (e: Exception) { if (h.fp.isNotEmpty() && e is javax.net.ssl.SSLException) changed = h.id; null }
 
@@ -111,7 +111,7 @@ object PcClient {
     /** 인증서를 가리지 않고 연결해 지문만 본다. 토큰처럼 비밀인 것은 보내지 않는다 */
     private fun loose() = Secure.Loose(http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS))
     private fun post(c: Secure.Loose, url: String, o: JSONObject): Pair<JSONObject, String> = c.http.newCall(Request.Builder().url(url).post(o.toString().toRequestBody(JSON.toMediaType())).build()).execute().use { r ->
-        val t = r.body?.string() ?: ""; val j = try { JSONObject(t) } catch (_: Exception) { JSONObject() }
+        val t = Safe.text(r.body, Safe.SMALL); val j = try { Safe.obj(t) } catch (_: Exception) { JSONObject() }
         if (!r.isSuccessful) throw ApiException(r.code, j.optString("error", "HTTP ${r.code}"))
         j to c.fp.ifEmpty { throw IOException("암호화된 연결이 아닙니다") }
     }
@@ -262,10 +262,10 @@ object PcClient {
                     try {
                         val p = DatagramPacket(buf, buf.size)
                         s.receive(p)
-                        val o = JSONObject(String(p.data, 0, p.length))
+                        val o = Safe.obj(String(p.data, 0, p.length))
                         if (o.optString("app") != "PcLinkHost") continue
                         val id = o.optString("id")
-                        found[id] = FoundHost(id, o.optString("name"), p.address.hostAddress ?: continue, o.optInt("port", 48101))
+                        found[id] = FoundHost(id, Safe.clean(o.optString("name"), 60), p.address.hostAddress ?: continue, o.optInt("port", 48101))
                         learnAddresses(id, listOf(p.address.hostAddress ?: ""))
                     } catch (_: SocketTimeoutException) {
                     } catch (_: Exception) {}
@@ -277,9 +277,9 @@ object PcClient {
 
     /** 주소로 직접 확인 (검색이 막힌 네트워크용) */
     suspend fun hello(address: String, port: Int): FoundHost = withContext(Dispatchers.IO) {
-        val o = JSONObject(call(Request.Builder().url("http://$address:$port/api/hello").build()))
+        val o = Safe.obj(call(Request.Builder().url("http://$address:$port/api/hello").build()))
         learnAddresses(o.getString("id"), listOf(address) + addrsOf(o))
-        FoundHost(o.getString("id"), o.optString("name"), address, o.optInt("port", port), o.optBoolean("tls"))
+        FoundHost(o.getString("id"), Safe.clean(o.optString("name"), 60), address, o.optInt("port", port), o.optBoolean("tls"))
     }
 
     /** PIN 입력 창을 열었음을 PC 에 알림 → PC 가 PIN 과 함께 알림을 띄움 (예전 PC 버전이면 404 · 실패해도 무시) */
@@ -295,7 +295,7 @@ object PcClient {
         val tls = try { hello(h.address, h.port).tls == true } catch (e: ApiException) { false }
         if (tls) return@withContext pairSecure(h, digits)
         val body = JSONObject().put("pin", digits).put("device", deviceName).toString()
-        val o = JSONObject(call(Request.Builder().url("http://${h.address}:${h.port}/api/pair").post(body.toRequestBody(JSON.toMediaType())).build()))
+        val o = Safe.obj(call(Request.Builder().url("http://${h.address}:${h.port}/api/pair").post(body.toRequestBody(JSON.toMediaType())).build()))
         val saved = SavedHost(o.optString("id", h.id), o.optString("name", h.name), h.address, h.port, o.getString("token"), addrsOf(o).filter { it != h.address })
         saveHosts(savedHosts().filterNot { it.id == saved.id } + saved)
         select(saved)
@@ -330,7 +330,7 @@ object PcClient {
     /** 켜져 있는 PC 에서 어댑터 목록 · 준비 상태를 받아 MAC 을 저장. /api/wol 응답(status 포함)을 돌려준다 */
     suspend fun refreshWol(h: SavedHost? = host): JSONObject? = withContext(Dispatchers.IO) {
         val hh = h ?: return@withContext null
-        val o = JSONObject(call(Request.Builder().url(hh.base + "/api/wol").header("Authorization", "Bearer ${hh.token}").build()))
+        val o = Safe.obj(call(Request.Builder().url(hh.base + "/api/wol").header("Authorization", "Bearer ${hh.token}").build()))
         val st = o.optJSONObject("status")
         val src = st?.optJSONArray("adapters") ?: o.optJSONArray("macs") ?: JSONArray()
         val list = (0 until src.length()).map { WolTarget.from(src.getJSONObject(it)) }.filter { it.mac.length >= 12 }
@@ -417,9 +417,9 @@ object PcClient {
 
     private fun call0(req: Request): Pair<String, okhttp3.Headers> {
         http.newCall(req).execute().use { r ->
-            val text = r.body?.string() ?: ""
+            val text = Safe.text(r.body)
             if (!r.isSuccessful) {
-                val o = try { JSONObject(text) } catch (_: Exception) { null }
+                val o = try { Safe.obj(text) } catch (_: Exception) { null }
                 throw ApiException(r.code, o?.optString("error", text) ?: text.ifBlank { "HTTP ${r.code}" }, o)
             }
             return text to r.headers
@@ -432,28 +432,28 @@ object PcClient {
     }
 
     suspend fun get(path: String): String = withContext(Dispatchers.IO) { call(req(path).build()) }
-    suspend fun getJson(path: String): JSONObject = JSONObject(get(path))
+    suspend fun getJson(path: String): JSONObject = Safe.obj(get(path))
     /** 답과 머리글 (덱의 번호처럼) */
-    suspend fun getFull(path: String): Pair<JSONObject, okhttp3.Headers> = withContext(Dispatchers.IO) { val (t, h) = callFull(req(path).build()); JSONObject(t) to h }
-    suspend fun getArray(path: String): JSONArray = JSONArray(get(path))
+    suspend fun getFull(path: String): Pair<JSONObject, okhttp3.Headers> = withContext(Dispatchers.IO) { val (t, h) = callFull(req(path).build()); Safe.obj(t) to h }
+    suspend fun getArray(path: String): JSONArray = Safe.arr(get(path))
     suspend fun post(path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         val t = call(req(path).post((body?.toString() ?: "").toRequestBody(JSON.toMediaType())).build())
-        if (t.isBlank()) JSONObject() else JSONObject(t)
+        if (t.isBlank()) JSONObject() else Safe.obj(t)
     }
     /** 오래 걸리는 요청 (드라이버 설치처럼 PC에서 사람이 확인해야 하는 것) */
     private val slow by lazy { http.newBuilder().readTimeout(6, TimeUnit.MINUTES).build() }
     suspend fun postLong(path: String): JSONObject = withContext(Dispatchers.IO) {
         slow.newCall(req(path).post("".toRequestBody(JSON.toMediaType())).build()).execute().use { r ->
-            val text = r.body?.string() ?: ""
-            if (!r.isSuccessful) throw ApiException(r.code, try { JSONObject(text).optString("error", text) } catch (_: Exception) { "HTTP ${r.code}" })
-            if (text.isBlank()) JSONObject() else JSONObject(text)
+            val text = Safe.text(r.body)
+            if (!r.isSuccessful) throw ApiException(r.code, try { Safe.obj(text).optString("error", text) } catch (_: Exception) { "HTTP ${r.code}" })
+            if (text.isBlank()) JSONObject() else Safe.obj(text)
         }
     }
     suspend fun put(path: String, body: String): JSONObject = withContext(Dispatchers.IO) {
-        JSONObject(call(req(path).put(body.toRequestBody(JSON.toMediaType())).build()))
+        Safe.obj(call(req(path).put(body.toRequestBody(JSON.toMediaType())).build()))
     }
     suspend fun delete(path: String): JSONObject = withContext(Dispatchers.IO) {
-        JSONObject(call(req(path).delete().build()))
+        Safe.obj(call(req(path).delete().build()))
     }
 
     /** 덱 동작 / 임의 동작 실행. key: 이 기기에만 저장한 덱의 버튼 (흐름을 다시 눌러 멈출 수 있게) */

@@ -47,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import com.pclink.companion.net.Safe
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -224,7 +225,7 @@ fun DeckScreen() {
         if (uri != null) scope.launch {
             try {
                 val text = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } ?: error("파일을 읽지 못했습니다")
-                val n = JSONObject(text.trimStart('﻿'))
+                val n = Safe.obj(text.trimStart('﻿'))
                 if ((n.optJSONArray("pages")?.length() ?: 0) == 0) error("덱 파일이 아닙니다 (pages 없음)")
                 incoming = n
             } catch (e: Exception) { toast.show("가져오기 실패: ${e.message}", true) }

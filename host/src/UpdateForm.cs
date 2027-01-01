@@ -139,7 +139,7 @@ public sealed class UpdateForm : ThemedForm
             Log.Write("업데이트: " + _r.Tag + " 설치 " + path);
             string exe = Path.GetFullPath(Environment.ProcessPath ?? Application.ExecutablePath);
             bool installed = File.Exists(Path.Combine(Path.GetDirectoryName(exe), "uninstall.exe"));
-            var psi = new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() };
+            var psi = new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) };
             if (installed)
             {
                 // 설치된 앱: 같은 곳에 조용히 덮어쓰고 다시 엶 (모든 사용자용이면 권한을 물음 · 취소하면 그대로)

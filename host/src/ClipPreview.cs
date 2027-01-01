@@ -26,6 +26,7 @@ public static class ClipPreview
             if (Ready(path)) return path;
             Directory.CreateDirectory(Dir);
             Cleanup();
+            try { if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(Dir))).AvailableFreeSpace < 2L << 30) throw new InvalidOperationException("PC 의 저장 공간이 모자랍니다"); } catch (ArgumentException) { }
             var (port, key, _) = Program.Replay.Endpoint();
             if (port == 0) throw new InvalidOperationException("Rewynd 가 실행 중이 아닙니다");
             string ff = Program.Screen.Ffmpeg ?? throw new InvalidOperationException("FFmpeg 를 찾지 못했습니다");
@@ -67,14 +68,14 @@ public static class ClipPreview
         return p.ExitCode == 0 && Ready(outPath) ? null : (e.Length > 0 ? e.Split('\n').Last().Trim() : "종료 코드 " + p.ExitCode);
     }
 
-    /// <summary>하루 지난 것 · 20개 넘는 것 지우기</summary>
+    /// <summary>하루 지난 것 · 20개 넘는 것 · 모두 합쳐 1 GB 가 넘으면 오래된 것부터 지우기</summary>
     static void Cleanup()
     {
         try
         {
-            var files = new DirectoryInfo(Dir).GetFiles("*.mp4").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            var files = new DirectoryInfo(Dir).GetFiles("*.mp4").OrderByDescending(f => f.LastWriteTimeUtc).ToList(); long sum = 0;
             for (int i = 0; i < files.Count; i++)
-                if (i >= 20 || (DateTime.UtcNow - files[i].LastWriteTimeUtc).TotalHours > 24) files[i].Delete();
+                if ((sum += files[i].Length) > 1L << 30 || i >= 20 || (DateTime.UtcNow - files[i].LastWriteTimeUtc).TotalHours > 24) files[i].Delete();
         }
         catch { }
     }

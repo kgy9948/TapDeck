@@ -128,7 +128,7 @@ object Conn {
                 while (System.currentTimeMillis() < end) {
                     try {
                         val p = DatagramPacket(buf, buf.size); s.receive(p)
-                        val o = JSONObject(String(p.data, 0, p.length))
+                        val o = Safe.obj(String(p.data, 0, p.length))
                         if (o.optString("app") != "PcLinkHost") continue
                         val id = o.optString("id")
                         found.putIfAbsent(id, Pc(id, o.optString("name"), p.address.hostAddress ?: continue, o.optInt("port", 48101)))
@@ -142,7 +142,7 @@ object Conn {
     /** 인증서를 가리지 않고 연결해 지문만 본다 (비밀인 것은 보내지 않음) */
     private fun post(c: Secure.Loose, url: String, o: JSONObject): Pair<JSONObject, String> {
         return c.http.newCall(Request.Builder().url(url).post(o.toString().toRequestBody(JSON.toMediaType())).build()).execute().use { r ->
-            val j = runCatching { JSONObject(r.body?.string() ?: "") }.getOrDefault(JSONObject())
+            val j = runCatching { Safe.obj(Safe.text(r.body, Safe.SMALL)) }.getOrDefault(JSONObject())
             if (!r.isSuccessful) throw ApiError(r.code, j.optString("error", "HTTP ${r.code}"))
             j to c.fp.ifEmpty { throw IOException("TLS") }
         }
@@ -192,7 +192,7 @@ object Conn {
 
     private fun exec(req: Request): String = http().newCall(req).execute().use { r ->
         val text = r.body?.string() ?: ""
-        if (!r.isSuccessful) throw ApiError(r.code, runCatching { JSONObject(text).optString("error", text) }.getOrDefault(text).ifBlank { "HTTP ${r.code}" })
+        if (!r.isSuccessful) throw ApiError(r.code, runCatching { Safe.obj(text).optString("error", text) }.getOrDefault(text).ifBlank { "HTTP ${r.code}" })
         text
     }
 
@@ -207,7 +207,7 @@ object Conn {
 
     suspend fun get(path: String): String = call("GET", path, null)
     suspend fun post(path: String, body: String? = null): String = call("POST", path, body ?: "")
-    suspend fun getJson(path: String) = JSONObject(get(path))
+    suspend fun getJson(path: String) = Safe.obj(get(path))
 
     suspend fun call(method: String, path: String, body: String?): String {
         // 지난번에 된 방식을 먼저
@@ -262,7 +262,7 @@ object Conn {
         } catch (e: Exception) { phoneNode = null; throw IOException(t("폰 응답 없음", "Phone did not answer") + ": " + (e.message ?: e.javaClass.simpleName), e) }
         val (code, text) = RelayWire.response(bytes)
         if (code == 0) text.ifBlank { t("폰이 PC 에 연결되어 있지 않습니다", "Your phone is not connected to a PC") }.let { throw if (runCatching { JSONObject(String(bytes)).optString("k") == "nopc" }.getOrDefault(false)) NotSent(it) else IOException(it) }
-        if (code !in 200..299) throw ApiError(code, runCatching { JSONObject(text).optString("error", text) }.getOrDefault(text))
+        if (code !in 200..299) throw ApiError(code, runCatching { Safe.obj(text).optString("error", text) }.getOrDefault(text))
         return text
     }
 

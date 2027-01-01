@@ -209,9 +209,9 @@ public static class BootAgent
   <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority><StartWhenAvailable>true</StartWhenAvailable><RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>
   <Actions Context=""Author""><Exec><Command>{E(BootExe)}</Command><Arguments>--boot-supervisor --config-dir ""{E(configDir)}""</Arguments><WorkingDirectory>{E(BootDir)}</WorkingDirectory></Exec></Actions>
 </Task>";
-            string f = Path.Combine(Path.GetTempPath(), "decknow_boot_" + Guid.NewGuid().ToString("N") + ".xml");
+            string tmp = UpdateCheck.MakeFolder("TapDeck-task-" + Guid.NewGuid().ToString("N")[..12]), f = Path.Combine(tmp, "task.xml");   // 관리자만 쓸 수 있는 폴더
             try { File.WriteAllText(f, xml, Encoding.Unicode); if (Schtasks($"/Create /F /TN \"{TaskName}\" /XML \"{f}\"") != 0) return 4; }
-            finally { try { File.Delete(f); } catch { } }
+            finally { try { Directory.Delete(tmp, true); } catch { } }
             Schtasks($"/Run /TN \"{TaskName}\"");
             Log.Write("부팅 작업 등록 (잠금 화면부터)");
             return 0;

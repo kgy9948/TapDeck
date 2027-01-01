@@ -3949,3 +3949,5 @@ PC 끄기 취소	cancel the shutdown
 이 릴리스에는 파일이 진짜인지 확인할 값이 없어 설치하지 않습니다. 잠시 뒤 다시 해 보세요.	This release has no checksum to verify the file, so it was not installed. Please try again later.
 타이머 시작 전	timer not started
 소리 재생: {0}	Play sound: {0}
+FFmpeg 이 진짜인지 확인할 값을 받지 못했습니다. 잠시 뒤 다시 해 주세요.	The value to check that FFmpeg is genuine could not be downloaded. Please try again in a moment.
+받은 FFmpeg 이 올라온 것과 달라 쓰지 않았습니다. 잠시 뒤 다시 해 주세요.	The downloaded FFmpeg is not the one that was published, so it was not used. Please try again in a moment.

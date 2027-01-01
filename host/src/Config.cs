@@ -391,7 +391,7 @@ public static class ConnectAlerts
     {
         name = (name ?? "").Trim();
         if (name.Length == 0) return "기기";
-        name = new string(name.Where(c => !char.IsControl(c)).ToArray());
+        name = ClaNotiNow.Core.Composer.Clean(name).Replace("\n", "").Trim(); if (name.Length == 0) return "기기";   // 줄바꿈 · 글의 방향을 뒤집는 글자로 다른 말처럼 보이지 않게
         return name.Length > 40 ? name[..40] + "…" : name;
     }
 

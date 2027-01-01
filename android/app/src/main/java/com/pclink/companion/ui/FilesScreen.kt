@@ -41,6 +41,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
+import com.pclink.companion.net.Safe
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -71,7 +72,8 @@ object FileShare {
             sharedText = text
             return true
         }
-        pending.addAll(uris)
+        // 다른 앱이 정식으로 넘긴 파일만 받는다
+        pending.addAll(uris.filter { it.scheme == "content" && it.authority?.startsWith("com.pclink.companion") == false })
         i.action = null   // 화면을 돌려도 다시 올리지 않게
         return true
     }
@@ -119,7 +121,7 @@ private suspend fun upload(ctx: Context, u: Uri, job: Job) = withContext(Dispatc
     }
     val req = Request.Builder().url(PcClient.url("/api/files/upload?name=${Uri.encode(job.name)}&folder=inbox")).post(body).build()
     PcClient.http.newCall(req).execute().use { r ->
-        if (!r.isSuccessful) throw ApiException(r.code, try { JSONObject(r.body?.string() ?: "").optString("error") } catch (_: Exception) { "HTTP ${r.code}" })
+        if (!r.isSuccessful) throw ApiException(r.code, try { Safe.obj(Safe.text(r.body, Safe.SMALL)).optString("error") } catch (_: Exception) { "HTTP ${r.code}" })
     }
     job.state = "완료"
 }

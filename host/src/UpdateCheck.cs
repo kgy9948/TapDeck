@@ -172,6 +172,11 @@ namespace PcLink
             foreach (var old in new[] { Path.Combine(Path.GetTempPath(), App + "-update") }) try { if (Directory.Exists(old)) Directory.Delete(old, true); } catch { }
             string name = App + "-update-" + Guid.NewGuid().ToString("N")[..12];
             try { foreach (var d in Directory.GetDirectories(Path.GetTempPath(), App + "-update-*")) if (DateTime.UtcNow - Directory.GetCreationTimeUtc(d) > TimeSpan.FromDays(1)) Directory.Delete(d, true); } catch { }
+            return MakeFolder(name);
+        }
+        /// <summary>이번에만 쓸 폴더. 관리자 권한이면 관리자만 쓸 수 있게</summary>
+        internal static string MakeFolder(string name)
+        {
             if (!Environment.IsPrivilegedProcess) return Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), name)).FullName;
             var s = new System.Security.AccessControl.DirectorySecurity(); s.SetAccessRuleProtection(true, false);
             foreach (var id in new[] { System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, System.Security.Principal.WellKnownSidType.LocalSystemSid })

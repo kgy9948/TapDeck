@@ -23,6 +23,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.pclink.companion.MainActivity
 import com.pclink.companion.net.PcClient
+import com.pclink.companion.net.Safe
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -35,6 +36,7 @@ object ClaNotiNowLab {
     private const val CH = "clanotinow"
     private var job: Job? = null
     private var last = -1L
+    private var of = ""   // last 가 어느 PC 의 번호인지
     var state by mutableStateOf<JSONObject?>(null); private set
     var error by mutableStateOf<String?>(null); private set
 
@@ -42,45 +44,59 @@ object ClaNotiNowLab {
         if (job != null) return
         val app = ctx.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH, "Claude Code 알림 (PingMen)", NotificationManager.IMPORTANCE_HIGH).apply { description = "PC 의 Claude Code 가 일을 마치거나 답을 기다릴 때" })
+        nm.createNotificationChannel(NotificationChannel(CH, tr("Claude Code 알림 (PingMen)"), NotificationManager.IMPORTANCE_HIGH).apply { description = tr("PC 의 Claude Code 가 일을 마치거나 답을 기다릴 때") })
         job = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             while (isActive) {
-                if (Experiments.claude && PcClient.host != null) poll(app)
+                if (Experiments.claude) { if (PcClient.host != null) poll(app) }
+                else if (of.isNotEmpty() || last >= 0) { store(app).edit().clear().apply(); of = ""; last = -1 }   // 꺼 둔 동안의 것은 나중에 띄우지 않음
                 delay(4_000)
             }
         }
     }
 
+    private fun store(ctx: Context) = ctx.getSharedPreferences("claude-alerts", Context.MODE_PRIVATE)
+
+    /** 어디까지 받았는지 PC 마다 적어 둔다: 앱이 꺼졌거나 연결이 끊긴 동안 온 알림도 다음에 이어서 받고, 같은 것을 두 번 띄우지 않는다 */
     private suspend fun poll(ctx: Context) {
         try {
+            val pc = PcClient.host?.id ?: return
+            if (pc != of) { of = pc; last = store(ctx).getLong(pc, -1L) }
             val r = PcClient.getJson("/api/clanotinow?since=${maxOf(last, 0)}")
+            if (pc != PcClient.host?.id) return
             state = r; error = null
-            val items = r.optJSONArray("items")
-            if (last < 0) { last = r.optLong("last"); return }   // 켜기 전에 쌓인 것은 띄우지 않음
-            for (i in 0 until (items?.length() ?: 0)) {
-                val it = items!!.getJSONObject(i)
-                last = maxOf(last, it.optLong("id"))
-                show(ctx, it.getJSONObject("alert"), it.optLong("id"))
-            }
+            val (show, now) = pick(r, last)
+            if (now != last) { last = now; store(ctx).edit().putLong(pc, now).apply() }
+            for ((id, a) in show) show(ctx, a, id)
         } catch (e: Exception) {
-            error = if (e.message?.contains("404") == true) "PC 의 TapDeck 을 최신으로 업데이트해 주세요" else e.message
+            error = if (e.message?.contains("404") == true) tr("PC 의 TapDeck 을 최신으로 업데이트해 주세요") else e.message
         }
     }
 
+    /** 답에서 새로 띄울 알림 (오래된 것부터, 밀린 것이 많으면 마지막 10개) 과 다음에 이어 받을 번호. last < 0 = 이 PC 는 처음: 쌓여 있던 것은 띄우지 않음 */
+    internal fun pick(r: JSONObject, last: Long): Pair<List<Pair<Long, JSONObject>>, Long> {
+        val end = r.optLong("last")
+        if (last < 0 || end < last) return emptyList<Pair<Long, JSONObject>>() to end   // end < last: PC 의 시계나 기록이 되돌아감
+        val items = r.optJSONArray("items"); val seen = HashSet<Long>()
+        val l = (0 until (items?.length() ?: 0)).mapNotNull { i -> items!!.optJSONObject(i)?.let { o -> o.optJSONObject("alert")?.let { a -> o.optLong("id") to a } } }.filter { it.first in (last + 1)..end && seen.add(it.first) }.sortedBy { it.first }
+        return l.takeLast(10) to end
+    }
+
+    private fun JSONObject.say(k: String, max: Int = 1000) = Safe.clean(optString(k), max)
     private fun show(ctx: Context, a: JSONObject, id: Long) {
-        val body = a.optString("body")
+        val body = a.say("body")
         val big = buildString {
             append(body)
-            a.optString("how").takeIf { it.isNotEmpty() }?.let { append("\n").append(it) }
-            a.optString("ask").takeIf { it.isNotEmpty() && it != body }?.let { append("\n\n❓ ").append(it) }
-            a.optJSONArray("options")?.let { o -> if (o.length() > 0) append("\n   선택지: ").append((0 until o.length()).joinToString(" / ") { o.optString(it) }) }
-            a.optJSONArray("followups")?.let { f -> if (f.length() > 0) append("\n\n➕ 후속 작업 제안: ").append((0 until f.length()).joinToString(", ") { f.optString(it) }) }
+            a.say("how", 400).takeIf { it.isNotEmpty() }?.let { append("\n").append(it) }
+            a.say("ask", 400).takeIf { it.isNotEmpty() && it != body }?.let { append("\n\n❓ ").append(it) }
+            a.optJSONArray("options")?.let { o -> if (o.length() > 0) append("\n   ").append(tr("선택지")).append(": ").append((0 until minOf(o.length(), 4)).joinToString(" / ") { Safe.clean(o.optString(it), 80) }) }
+            a.optJSONArray("followups")?.let { f -> if (f.length() > 0) append("\n\n➕ ").append(tr("후속 작업 제안")).append(": ").append((0 until minOf(f.length(), 5)).joinToString(", ") { Safe.clean(f.optString(it), 120) }) }
         }
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(ctx, CH)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle(a.optString("title")).setContentText(body)
+            .setContentTitle(a.say("title", 160).replace('\n', ' ')).setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(big))
+            .apply { a.optLong("ts").takeIf { it > 0 }?.let { setWhen(it).setShowWhen(true) } }
             .setAutoCancel(true).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_HIGH).build()
         runCatching { NotificationManagerCompat.from(ctx).notify((id % Int.MAX_VALUE).toInt(), n) }
     }

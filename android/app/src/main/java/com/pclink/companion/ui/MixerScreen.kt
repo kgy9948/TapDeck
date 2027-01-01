@@ -42,6 +42,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import com.pclink.companion.net.Safe
 import org.json.JSONObject
 
 /**
@@ -74,7 +75,7 @@ fun MixerScreen() {
             override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) { main.post { live = true } }
             override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
                 try {
-                    val o = JSONObject(text)
+                    val o = Safe.obj(text)
                     if (o.optString("type") == "full") { val m = o.optJSONObject("mix"); main.post { mix = m; err = null }; return }
                     val l = HashMap<String, Float>()
                     l["master"] = o.optDouble("m").toFloat()

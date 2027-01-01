@@ -90,7 +90,7 @@ object UpdateCheck {
                 if (r.code == 404) return@use Release(error = "GitHub 에 아직 릴리스가 없습니다")
                 if (r.code == 403) return@use Release(error = "GitHub 요청 한도를 넘었습니다. 잠시 뒤 다시 확인하세요")
                 if (!r.isSuccessful) return@use Release(error = "HTTP ${r.code}")
-                val j = JSONObject(r.body?.string() ?: "{}")
+                val j = Safe.obj(Safe.text(r.body, 8L shl 20).ifBlank { "{}" })
                 val tag = j.optString("tag_name")
                 var apk: String? = null; var size = 0L; var sha: String? = null
                 val assets = j.optJSONArray("assets")
